@@ -406,3 +406,7 @@ EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.Email
 # Dynamic tax settings
 GST_PERCENT = 18.0
 
+# Site-wide passcode gate (set SITE_PASSCODE in backend/.env to enable)
+SITE_PASSCODE = os.getenv("SITE_PASSCODE", "")
+SITE_PASSCODE_MAX_AGE = int(os.getenv("SITE_PASSCODE_MAX_AGE", str(60 * 60 * 24 * 7)))
+

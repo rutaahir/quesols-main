@@ -14,6 +14,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { QuesoleProvider } from "@/lib/quesole/store";
 import { Toaster } from "@/components/ui/sonner";
 import { FloatingContact } from "@/components/site/floating-contact";
+import { PasscodeGate } from "@/components/site/passcode-gate";
 
 function NotFoundComponent() {
   return (
@@ -133,10 +134,12 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <QuesoleProvider>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <Outlet />
+        <PasscodeGate>
+          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+          <Outlet />
+          <FloatingContact />
+        </PasscodeGate>
         <Toaster position="top-right" richColors closeButton />
-        <FloatingContact />
       </QuesoleProvider>
     </QueryClientProvider>
   );

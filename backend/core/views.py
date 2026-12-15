@@ -116,4 +116,88 @@ class PartnershipRequestView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+import hashlib
+import hmac
+from django.conf import settings
+from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+
+SITE_PASSCODE_COOKIE = "quesole_site_access"
+
+
+def _get_site_passcode() -> str:
+    return (getattr(settings, "SITE_PASSCODE", "") or "").strip()
+
+
+def _get_passcode_signer(passcode: str) -> TimestampSigner:
+    fingerprint = hashlib.sha256(passcode.encode("utf-8")).hexdigest()[:16]
+    return TimestampSigner(salt=f"quesole.site_passcode.{fingerprint}")
+
+
+def _is_passcode_cookie_valid(request, passcode: str) -> bool:
+    token = request.COOKIES.get(SITE_PASSCODE_COOKIE)
+    if not token:
+        return False
+    max_age = int(getattr(settings, "SITE_PASSCODE_MAX_AGE", 60 * 60 * 24 * 7))
+    try:
+        value = _get_passcode_signer(passcode).unsign(token, max_age=max_age)
+        return value == "granted"
+    except (BadSignature, SignatureExpired):
+        return False
+
+
+class SitePasscodeStatusView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        passcode = _get_site_passcode()
+        if not passcode:
+            return Response({"enabled": False, "unlocked": True})
+        return Response({
+            "enabled": True,
+            "unlocked": _is_passcode_cookie_valid(request, passcode),
+        })
+
+
+class SitePasscodeVerifyView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        passcode = _get_site_passcode()
+        if not passcode:
+            return Response({"ok": True, "enabled": False})
+
+        submitted = str(request.data.get("passcode", "")).strip()
+        if not submitted or not hmac.compare_digest(submitted, passcode):
+            return Response(
+                {"ok": False, "error": "Incorrect passcode. Please try again."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        token = _get_passcode_signer(passcode).sign("granted")
+        max_age = int(getattr(settings, "SITE_PASSCODE_MAX_AGE", 60 * 60 * 24 * 7))
+        response = Response({"ok": True, "enabled": True})
+        response.set_cookie(
+            key=SITE_PASSCODE_COOKIE,
+            value=token,
+            max_age=max_age,
+            httponly=True,
+            samesite="Lax",
+            secure=not settings.DEBUG,
+            path="/",
+        )
+        return response
+
+
+class SitePasscodeLockView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        response = Response({"ok": True})
+        response.delete_cookie(SITE_PASSCODE_COOKIE, path="/")
+        return response
+
+
 

@@ -5,7 +5,15 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from analytics.views import ReportTrendsView, ReportExportView
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from core.views import healthz, ContactSubmissionView, DemoRequestView, PartnershipRequestView
+from core.views import (
+    healthz,
+    ContactSubmissionView,
+    DemoRequestView,
+    PartnershipRequestView,
+    SitePasscodeStatusView,
+    SitePasscodeVerifyView,
+    SitePasscodeLockView,
+)
 from accounts.views import (
     CustomTokenObtainPairView,
     LogoutView,
@@ -125,6 +133,11 @@ urlpatterns = [
     path("api/contact/", ContactSubmissionView.as_view(), name="contact_submit"),
     path("api/demo-request/", DemoRequestView.as_view(), name="demo_request_submit"),
     path("api/partnership-request/", PartnershipRequestView.as_view(), name="partnership_request_submit"),
+
+    # Site-wide passcode gate
+    path("api/site-passcode/status/", SitePasscodeStatusView.as_view(), name="site_passcode_status"),
+    path("api/site-passcode/verify/", SitePasscodeVerifyView.as_view(), name="site_passcode_verify"),
+    path("api/site-passcode/lock/", SitePasscodeLockView.as_view(), name="site_passcode_lock"),
     
     # Phase 2 public & branch actions
     path("api/branches/<str:branch_id>/generate-qr/", QrCodeGenerateView.as_view(), name="generate_qr"),
