@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useParams, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { 
   Building2, 
@@ -43,15 +43,8 @@ import { CustomerPhotoInput } from "@/components/site/customer-photo-input";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/$companySlug/")({
-  component: CompanyIndexRedirect,
+  component: PublicBookingWizard,
 });
-
-function CompanyIndexRedirect() {
-  const params = useParams({ strict: false });
-  const companySlug = (params as any).companySlug || (typeof window !== "undefined" ? window.location.pathname.split("/")[1] : "");
-
-  return <Navigate to="/$companySlug/online-booking" params={{ companySlug }} replace />;
-}
 
 export function PublicBookingWizard() {
   const params = useParams({ strict: false });

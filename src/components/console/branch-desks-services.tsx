@@ -138,7 +138,7 @@ export function BranchDesksServicesManager({
   const branch = state.branches.find((b) => String(b.id) === String(branchId));
   const company = state.companies.find((c) => String(c.id) === String(branch?.companyId));
   const companyId = company?.id || "";
-  const isMethod4Unlocked = planOf(company?.plan ?? "starter").methods.includes(4) || branch?.channel_type === "ONLINE_ONLY" || branch?.channel_type === "HYBRID";
+  const isMethod4Unlocked = planOf(company?.plan ?? "starter", state.packages).methods.includes(4) || branch?.channel_type === "ONLINE_ONLY" || branch?.channel_type === "HYBRID";
 
   const companySlug = company?.slug || "";
   const branchSlug = branch?.slug || "";
@@ -550,26 +550,62 @@ export function BranchDesksServicesManager({
   const branchAllocations = state.companyAllocations.filter((a) => String(a.branch_id) === String(branchId));
   const companyWideAllocations = state.companyAllocations.filter((a) => !a.branch_id && String(a.companyId) === String(companyId));
 
+  // Dynamic fallback to the company's chosen Package
+  const companyPkg = state.packages.find(
+    (p) => String(p.id) === String(company?.packageId) ||
+           p.name.toLowerCase() === String(company?.packageName || company?.plan || "").toLowerCase()
+  ) || company?.packageDetails;
+
+  const flags = companyPkg?.feature_flags || {};
+
   const getPurchasedQty = (key: string, defaultQty: number) => {
     const brAlloc = branchAllocations.find((a) => a.component_key === key);
-    if (brAlloc) return brAlloc.purchased_qty;
+    if (brAlloc && brAlloc.purchased_qty > 0) return brAlloc.purchased_qty;
     const compAlloc = companyWideAllocations.find((a) => a.component_key === key);
-    return compAlloc ? compAlloc.purchased_qty : defaultQty;
+    if (compAlloc && compAlloc.purchased_qty > 0) return compAlloc.purchased_qty;
+
+    if (companyPkg) {
+      if (key === "operator_screens") return companyPkg.max_users || defaultQty;
+      if (key === "services") return companyPkg.max_services || defaultQty;
+      if (key === "paper_roll_screens") return companyPkg.max_kiosks ?? defaultQty;
+      if (key === "live_display_screens") return companyPkg.max_displays ?? defaultQty;
+      if (key === "kot_screens" || key === "kot_terminals") return companyPkg.max_kot_terminals ?? defaultQty;
+      if (key === "branches") return companyPkg.max_branches || defaultQty;
+    }
+    return defaultQty;
   };
 
-  const purchasedDesks = getPurchasedQty("operator_screens", 3);
-  const usedDesks = branchDesks.length;
+  const isSharedPool = companyPkg?.allocation_scope === "total_pool";
+  const companyBranches = state.branches.filter((b) => String(b.companyId) === String(companyId));
+
+  const purchasedDesks = getPurchasedQty("operator_screens", companyPkg?.max_users || 3);
+  const usedDesks = isSharedPool
+    ? state.desks.filter((d) => companyBranches.some((b) => String(b.id) === String(d.branchId)) && d.isActive).length
+    : branchDesks.length;
   const isDeskLimitReached = usedDesks >= purchasedDesks;
 
-  const purchasedServices = getPurchasedQty("services", 1);
-  const usedServices = branchServices.length;
+  const purchasedServices = getPurchasedQty("services", companyPkg?.max_services || 2);
+  const usedServices = isSharedPool
+    ? state.services.filter((s) => companyBranches.some((b) => String(b.id) === String(s.branchId)) && s.isActive).length
+    : branchServices.length;
   const isServiceLimitReached = usedServices >= purchasedServices;
 
   const noService = isNoServiceMode(companyId, state.companyAllocations);
-  const purchasedKiosks = getPurchasedQty("paper_roll_screens", 2);
-  const purchasedDisplays = getPurchasedQty("live_display_screens", 1);
+  const purchasedKiosks = getPurchasedQty("paper_roll_screens", companyPkg?.max_kiosks || 1);
+  const purchasedDisplays = getPurchasedQty("live_display_screens", companyPkg?.max_displays || 1);
+  const purchasedKotTerminals = getPurchasedQty("kot_terminals", companyPkg?.max_kot_terminals || 1);
   const purchasedQRs = getPurchasedQty("printed_qr", 1);
-  const showServicesTab = branch?.mode === "SERVICE_BASED" && !noService;
+
+  // Dynamic feature capabilities from plan
+  const hasPlanServices = flags["has_services"] !== false && (companyPkg?.max_services ?? 1) > 0;
+  const hasPlanDesks = flags["has_operator_desks"] !== false && (companyPkg?.max_users ?? 1) > 0;
+  const hasPlanKiosks = Boolean(flags["has_kiosk"] || (companyPkg?.max_kiosks ?? 0) > 0 || purchasedKiosks > 0);
+  const hasPlanDisplays = Boolean(flags["has_live_display"] || (companyPkg?.max_displays ?? 0) > 0 || purchasedDisplays > 0);
+  const hasPlanKot = Boolean(flags["has_kot"] || (companyPkg?.max_kot_terminals ?? 0) > 0 || purchasedKotTerminals > 0);
+  const hasPlanOnlineAppointments = Boolean(flags["online_appointments"] ?? true);
+  const hasPlanQr = Boolean(flags["qr_code_queue"] ?? true);
+
+  const showServicesTab = branch?.mode === "SERVICE_BASED" && !noService && hasPlanServices;
   const isSingleQueue = branch?.mode === "NON_SERVICE_BASED" || noService;
 
   // Add modals & Add-on upsell state
@@ -672,6 +708,8 @@ export function BranchDesksServicesManager({
   const [editStaffFirstName, setEditStaffFirstName] = useState("");
   const [editStaffLastName, setEditStaffLastName] = useState("");
   const [editStaffEmail, setEditStaffEmail] = useState("");
+  const [editStaffPassword, setEditStaffPassword] = useState("");
+  const [showEditStaffPassword, setShowEditStaffPassword] = useState(false);
   const [editStaffRole, setEditStaffRole] = useState<"desk_staff" | "branch_admin">("desk_staff");
   const [editStaffDeskId, setEditStaffDeskId] = useState<string | null>(null);
   const [isSavingStaff, setIsSavingStaff] = useState(false);
@@ -1036,6 +1074,9 @@ export function BranchDesksServicesManager({
     setEditStaffFirstName(firstName);
     setEditStaffLastName(lastName);
     setEditStaffEmail(st.email || "");
+    setEditStaffPassword("");
+    setEditStaffPassword(st.plainPassword || "admin123");
+    setShowEditStaffPassword(false);
     setEditStaffRole(st.role === "branch_admin" ? "branch_admin" : "desk_staff");
     setEditStaffDeskId(assignedDesk ? assignedDesk.id : null);
   };
@@ -1043,6 +1084,12 @@ export function BranchDesksServicesManager({
   const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStaff || !editStaffEmail.trim()) return;
+
+    if (editStaffPassword.trim() && editStaffPassword.trim().length < 6) {
+      toast.error("New password must be at least 6 characters long.");
+      return;
+    }
+
     setIsSavingStaff(true);
     try {
       await actions.updateBranchStaff(editingStaff.id, {
@@ -1050,6 +1097,7 @@ export function BranchDesksServicesManager({
         lastName: editStaffLastName.trim(),
         email: editStaffEmail.trim(),
         role: editStaffRole,
+        password: editStaffPassword.trim() || undefined,
         deskId: editStaffDeskId,
       });
 
@@ -1074,14 +1122,26 @@ export function BranchDesksServicesManager({
   };
 
   const handleOpenEditBranch = () => {
+    if (!branch) return;
     setEditBranchName(branch.name || "");
     setEditBranchAddress(branch.address || "");
     setEditBranchCity(branch.city || "");
-    setEditBranchHours(branch.operating_hours_summary || "");
-    setEditBranchPhone(branch.phone || company.contact_phone || "");
-    setEditBranchEmail(branch.email || company.contact_email || "");
+    setEditBranchHours(branch.operating_hours_summary || branch.openHours || "09:00 AM - 05:00 PM");
+    setEditBranchPhone(branch.phone || company?.contact_phone || company?.supportPhone || company?.contact || "");
+    setEditBranchEmail(branch.email || company?.contact_email || company?.supportEmail || company?.email || "");
     setIsEditingBranch(true);
   };
+
+  useEffect(() => {
+    if (isEditingBranch && branch) {
+      setEditBranchName(branch.name || "");
+      setEditBranchAddress(branch.address || "");
+      setEditBranchCity(branch.city || "");
+      setEditBranchHours(branch.operating_hours_summary || branch.openHours || "09:00 AM - 05:00 PM");
+      setEditBranchPhone(branch.phone || company?.contact_phone || company?.supportPhone || company?.contact || "");
+      setEditBranchEmail(branch.email || company?.contact_email || company?.supportEmail || company?.email || "");
+    }
+  }, [isEditingBranch, branch, company]);
 
   const handleSaveBranch = async () => {
     try {
@@ -1090,6 +1150,7 @@ export function BranchDesksServicesManager({
         address: editBranchAddress.trim(),
         city: editBranchCity.trim(),
         operating_hours_summary: editBranchHours.trim(),
+        openHours: editBranchHours.trim(),
         phone: editBranchPhone.trim(),
         email: editBranchEmail.trim(),
       });
@@ -1213,7 +1274,7 @@ export function BranchDesksServicesManager({
                 <button
                   onClick={() => {
                     setIsMoreActionsOpen(false);
-                    setIsEditingBranch(true);
+                    handleOpenEditBranch();
                   }}
                   className="w-full text-left px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center gap-2 cursor-pointer"
                 >
@@ -1289,7 +1350,7 @@ export function BranchDesksServicesManager({
               className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shadow-2xs group-hover:opacity-90 transition-all"
             />
             <button
-              onClick={() => setIsEditingBranch(true)}
+              onClick={() => handleOpenEditBranch()}
               className="absolute -bottom-1 -right-1 h-7 w-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-[#5B50EB] hover:scale-110 transition-all cursor-pointer"
               title="Edit Branch Image / Details"
             >
@@ -1419,7 +1480,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 3: Desks */}
-            {branch?.channel_type !== "ONLINE_ONLY" && (
+            {branch?.channel_type !== "ONLINE_ONLY" && hasPlanDesks && (
               <button
                 onClick={() => handleTabSelect("desks")}
                 className={cn(
@@ -1440,7 +1501,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 4: Staff & Credentials */}
-            {branch?.channel_type !== "ONLINE_ONLY" && (
+            {branch?.channel_type !== "ONLINE_ONLY" && hasPlanDesks && (
               <button
                 onClick={() => handleTabSelect("staff")}
                 className={cn(
@@ -1476,7 +1537,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 6: Kiosks */}
-            {branch?.channel_type !== "ONLINE_ONLY" && (
+            {branch?.channel_type !== "ONLINE_ONLY" && hasPlanKiosks && (
               <button
                 onClick={() => handleTabSelect("kiosks")}
                 className={cn(
@@ -1497,7 +1558,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 7: Live Displays */}
-            {branch?.channel_type !== "ONLINE_ONLY" && (
+            {branch?.channel_type !== "ONLINE_ONLY" && hasPlanDisplays && (
               <button
                 onClick={() => handleTabSelect("displays")}
                 className={cn(
@@ -1512,7 +1573,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 8: QR Displays */}
-            {branch?.channel_type !== "ONLINE_ONLY" && (
+            {branch?.channel_type !== "ONLINE_ONLY" && hasPlanQr && (
               <button
                 onClick={() => handleTabSelect("qr")}
                 className={cn(
@@ -1527,7 +1588,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 9: Online Booking */}
-            {branch?.channel_type !== "ONSITE_ONLY" && (
+            {branch?.channel_type !== "ONSITE_ONLY" && hasPlanOnlineAppointments && (
               <button
                 onClick={() => handleTabSelect("online_booking")}
                 className={cn(
@@ -1542,7 +1603,7 @@ export function BranchDesksServicesManager({
             )}
 
             {/* Tab 10: KOT Delivery */}
-            {(session?.role === "company_admin" || session?.role === "branch_admin") && (
+            {(session?.role === "company_admin" || session?.role === "branch_admin") && hasPlanKot && (
               <button
                 onClick={() => handleTabSelect("kot")}
                 className={cn(
@@ -1559,7 +1620,7 @@ export function BranchDesksServicesManager({
 
           {/* Right Action: Branch Settings Pill */}
           <button
-            onClick={() => setIsEditingBranch(true)}
+            onClick={() => handleOpenEditBranch()}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/60 shadow-2xs hover:border-slate-300 dark:hover:border-slate-600 hover:text-slate-950 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-750 transition-all flex items-center gap-1.5 shrink-0 ml-auto cursor-pointer active:scale-95"
             title="Edit branch configuration and operating hours"
           >
@@ -2173,7 +2234,7 @@ export function BranchDesksServicesManager({
                   </button>
 
                   <button
-                    onClick={() => setIsEditingBranch(true)}
+                    onClick={() => handleOpenEditBranch()}
                     className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-850 hover:bg-purple-50 dark:hover:bg-purple-950/40 hover:border-purple-300 dark:hover:border-purple-700 transition-all flex flex-col items-center justify-center gap-2 group cursor-pointer"
                   >
                     <div className="h-8 w-8 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[#5B50EB] group-hover:scale-110 transition-transform shadow-2xs">
@@ -2199,7 +2260,7 @@ export function BranchDesksServicesManager({
                   </div>
 
                   <button
-                    onClick={() => setIsEditingBranch(true)}
+                    onClick={() => handleOpenEditBranch()}
                     className="text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     Edit Details
@@ -2646,7 +2707,9 @@ export function BranchDesksServicesManager({
                 <span className="text-base font-black text-muted-foreground block mt-0.5">{branchServices.filter(s => s.isActive === false).length}</span>
               </div>
               <div className="bg-slate-100/50 dark:bg-slate-900/40 border border-border/40 rounded-2xl p-2.5 text-center">
-                <span className="text-[8px] font-extrabold text-muted-foreground uppercase tracking-widest block">Capacity</span>
+                <span className="text-[8px] font-extrabold text-muted-foreground uppercase tracking-widest block">
+                  {isSharedPool ? "Pool Capacity" : "Capacity"}
+                </span>
                 <span className="text-base font-black text-primary block mt-0.5">{usedServices}/{purchasedServices}</span>
               </div>
             </div>
@@ -3724,25 +3787,25 @@ export function BranchDesksServicesManager({
         </motion.div>
       )}
 
-      {/* Modal: Create Staff Account &       {/* Modal: Create Staff Account & Credentials Wizard */}
+      {/* Modal: Create Staff Account & Credentials Wizard */}
       {isAddStaffModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-lg rounded-3xl border border-border/60 bg-background/95 backdrop-blur-xl p-6 sm:p-7 shadow-2xl shadow-brand/10 space-y-5 transition-all">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
+          <div className="relative w-full max-w-lg max-h-[min(92vh,740px)] flex flex-col rounded-3xl border border-border/80 bg-background/98 shadow-2xl shadow-brand/10 backdrop-blur-2xl overflow-hidden my-auto">
             {/* Header */}
-            <div className="flex items-start justify-between border-b border-border/40 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-2xl bg-brand/10 text-brand border border-brand/20 flex items-center justify-center shrink-0 shadow-xs">
+            <div className="flex items-start justify-between border-b border-border/50 px-6 py-5 shrink-0 bg-muted/20">
+              <div className="flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-brand/15 to-brand/5 text-brand border border-brand/20 flex items-center justify-center shrink-0 shadow-xs">
                   <UserPlus className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black tracking-tight text-foreground">Create Staff Account & Credentials</h3>
+                  <h3 className="text-base font-bold tracking-tight text-foreground">Create Staff Account & Credentials</h3>
                   {newStaffRole === "desk_staff" ? (
-                    <p className="text-xs text-brand font-extrabold mt-0.5 flex items-center gap-1.5">
+                    <p className="text-xs text-brand font-bold mt-0.5 flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-brand animate-pulse" />
                       Step {addStaffStep} of 2 — {addStaffStep === 1 ? "Basic Info & Role" : "Desk Assignment"}
                     </p>
                   ) : (
-                    <p className="text-xs text-muted-foreground font-medium mt-0.5">
+                    <p className="text-xs text-muted-foreground font-normal mt-0.5">
                       Add a new user and set system login credentials.
                     </p>
                   )}
@@ -3751,47 +3814,48 @@ export function BranchDesksServicesManager({
               <button 
                 type="button"
                 onClick={() => setIsAddStaffModalOpen(false)} 
-                className="h-8 w-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-muted-foreground hover:text-foreground flex items-center justify-center transition-all font-bold shrink-0"
+                className="h-8 w-8 rounded-full bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors font-bold shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateStaff} className="space-y-4">
+            <form onSubmit={handleCreateStaff} className="flex flex-col flex-1 overflow-hidden">
+              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 custom-scrollbar">
               {/* STEP 1: Basic Info & Role */}
               {addStaffStep === 1 && (
                 <>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                        <User className="h-3 w-3 text-brand" /> First Name *
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5 mb-1.5">
+                        <User className="h-3.5 w-3.5 text-brand" /> First Name <span className="text-destructive">*</span>
                       </Label>
                       <Input
                         value={newStaffFirstName}
                         onChange={(e) => setNewStaffFirstName(e.target.value)}
                         placeholder="e.g. Ramesh"
                         required
-                        className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium"
+                        className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                       />
                     </div>
                     <div>
-                      <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                        <User className="h-3 w-3 text-brand" /> Last Name *
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5 mb-1.5">
+                        <User className="h-3.5 w-3.5 text-brand" /> Last Name <span className="text-destructive">*</span>
                       </Label>
                       <Input
                         value={newStaffLastName}
                         onChange={(e) => setNewStaffLastName(e.target.value)}
                         placeholder="e.g. Patel"
                         required
-                        className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium"
+                        className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                       />
                     </div>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1">
-                        <AtSign className="h-3 w-3 text-brand" /> Username *
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                        <AtSign className="h-3.5 w-3.5 text-brand" /> Username <span className="text-destructive">*</span>
                       </Label>
                       {usernameCheckStatus === "checking" && (
                         <span className="text-[10px] text-brand flex items-center gap-1 font-semibold">
@@ -3824,7 +3888,7 @@ export function BranchDesksServicesManager({
                       placeholder="e.g. ramesh_op"
                       required
                       className={cn(
-                        "h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-mono",
+                        "h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 font-mono transition-all",
                         usernameCheckStatus === "available" && "border-emerald-500/60 focus:border-emerald-500",
                         (usernameCheckStatus === "taken" || usernameCheckStatus === "invalid") && "border-destructive/80 focus:border-destructive"
                       )}
@@ -3832,8 +3896,8 @@ export function BranchDesksServicesManager({
                   </div>
 
                   <div>
-                    <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                      <Mail className="h-3 w-3 text-brand" /> Login Email *
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5 mb-1.5">
+                      <Mail className="h-3.5 w-3.5 text-brand" /> Login Email <span className="text-destructive">*</span>
                     </Label>
                     <Input
                       type="email"
@@ -3841,13 +3905,13 @@ export function BranchDesksServicesManager({
                       onChange={(e) => setNewStaffEmail(e.target.value)}
                       placeholder="e.g. ramesh.surat@company.com"
                       required
-                      className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium"
+                      className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                     />
                   </div>
 
                   <div>
-                    <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                      <Settings className="h-3 w-3 text-brand" /> Initial Password *
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5 mb-1.5">
+                      <Settings className="h-3.5 w-3.5 text-brand" /> Initial Password <span className="text-destructive">*</span>
                     </Label>
                     <div className="relative">
                       <Input
@@ -3856,7 +3920,7 @@ export function BranchDesksServicesManager({
                         onChange={(e) => setNewStaffPassword(e.target.value)}
                         placeholder="Staff123!"
                         required
-                        className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-mono pr-10"
+                        className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 font-mono pr-10 transition-all"
                       />
                       <button
                         type="button"
@@ -3866,13 +3930,13 @@ export function BranchDesksServicesManager({
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    <p className="text-[10px] text-muted-foreground mt-1">Min 6 characters. Staff will use this password to log in.</p>
+                    <p className="text-[11px] text-muted-foreground mt-1">Min 6 characters. Staff will use this password to log in.</p>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80">
-                        Role *
+                      <Label className="text-xs font-semibold text-foreground/90">
+                        Role & Permissions <span className="text-destructive">*</span>
                       </Label>
                       {isBranchAdmin && (
                         <span className="text-[10px] text-amber-600 font-bold bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
@@ -3888,27 +3952,33 @@ export function BranchDesksServicesManager({
                           setNewStaffRole("desk_staff");
                         }}
                         className={cn(
-                          "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-2.5",
+                          "group relative rounded-2xl border p-4 text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer",
                           newStaffRole === "desk_staff" 
-                            ? "border-brand bg-brand/10 text-brand ring-2 ring-brand/20 shadow-xs" 
-                            : "border-border/60 bg-slate-50/50 dark:bg-slate-900/40 text-foreground hover:border-border hover:bg-accent/40"
+                            ? "border-brand bg-gradient-to-b from-brand/12 to-brand/5 ring-2 ring-brand/20 shadow-sm" 
+                            : "border-border/70 bg-card hover:border-brand/40 hover:bg-muted/30"
                         )}
                       >
                         <div className="flex items-center justify-between w-full">
-                          <span className="h-7 w-7 rounded-xl bg-brand/10 text-brand flex items-center justify-center shrink-0">
+                          <div className={cn(
+                            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                            newStaffRole === "desk_staff" ? "bg-brand text-white shadow-xs" : "bg-muted text-muted-foreground group-hover:text-foreground"
+                          )}>
                             <Monitor className="h-4 w-4" />
-                          </span>
-                          {newStaffRole === "desk_staff" && (
-                            <span className="h-4 w-4 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
-                              <Check className="h-2.5 w-2.5" />
-                            </span>
-                          )}
+                          </div>
+                          <div className={cn(
+                            "h-5 w-5 rounded-full flex items-center justify-center transition-all",
+                            newStaffRole === "desk_staff" 
+                              ? "bg-brand text-white shadow-xs" 
+                              : "border-2 border-border/70 bg-transparent"
+                          )}>
+                            {newStaffRole === "desk_staff" && <Check className="h-3 w-3 stroke-[3]" />}
+                          </div>
                         </div>
                         <div>
-                          <div className="font-extrabold text-xs text-foreground">Desk Operator</div>
-                          <div className="text-[10px] text-muted-foreground font-normal mt-0.5 leading-snug">
+                          <div className="font-bold text-xs text-foreground">Desk Operator</div>
+                          <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
                             Operates queue calls at a counter desk. Requires desk assignment in Step 2.
-                          </div>
+                          </p>
                         </div>
                       </button>
 
@@ -3922,29 +3992,35 @@ export function BranchDesksServicesManager({
                           }
                         }}
                         className={cn(
-                          "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-2.5",
+                          "group relative rounded-2xl border p-4 text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer",
                           isBranchAdmin 
                             ? "opacity-40 cursor-not-allowed bg-muted/30 border-border/40" 
                             : newStaffRole === "branch_admin" 
-                            ? "border-brand bg-brand/10 text-brand ring-2 ring-brand/20 shadow-xs" 
-                            : "border-border/60 bg-slate-50/50 dark:bg-slate-900/40 text-foreground hover:border-border hover:bg-accent/40"
+                            ? "border-indigo-500 bg-gradient-to-b from-indigo-500/12 to-indigo-500/5 ring-2 ring-indigo-500/20 shadow-sm" 
+                            : "border-border/70 bg-card hover:border-indigo-500/40 hover:bg-muted/30"
                         )}
                       >
                         <div className="flex items-center justify-between w-full">
-                          <span className="h-7 w-7 rounded-xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center shrink-0">
+                          <div className={cn(
+                            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                            newStaffRole === "branch_admin" ? "bg-indigo-600 text-white shadow-xs" : "bg-muted text-muted-foreground group-hover:text-foreground"
+                          )}>
                             <ShieldCheck className="h-4 w-4" />
-                          </span>
-                          {newStaffRole === "branch_admin" && (
-                            <span className="h-4 w-4 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
-                              <Check className="h-2.5 w-2.5" />
-                            </span>
-                          )}
+                          </div>
+                          <div className={cn(
+                            "h-5 w-5 rounded-full flex items-center justify-center transition-all",
+                            newStaffRole === "branch_admin" 
+                              ? "bg-indigo-600 text-white shadow-xs" 
+                              : "border-2 border-border/70 bg-transparent"
+                          )}>
+                            {newStaffRole === "branch_admin" && <Check className="h-3 w-3 stroke-[3]" />}
+                          </div>
                         </div>
                         <div>
-                          <div className="font-extrabold text-xs text-foreground">Branch Admin</div>
-                          <div className="text-[10px] text-muted-foreground font-normal mt-0.5 leading-snug">
+                          <div className="font-bold text-xs text-foreground">Branch Admin</div>
+                          <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
                             {isBranchAdmin ? "Company Admin only" : "Manages branch operations, desks, and staff accounts."}
-                          </div>
+                          </p>
                         </div>
                       </button>
                     </div>
@@ -3965,7 +4041,7 @@ export function BranchDesksServicesManager({
                       type="button"
                       onClick={() => setDeskOption("existing")}
                       className={cn(
-                        "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-1.5",
+                        "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-1.5 cursor-pointer",
                         deskOption === "existing" 
                           ? "border-brand bg-brand/10 text-brand ring-2 ring-brand/20 shadow-xs" 
                           : "border-border/60 bg-slate-50/50 dark:bg-slate-900/40 text-foreground hover:border-border hover:bg-accent/40"
@@ -3981,7 +4057,7 @@ export function BranchDesksServicesManager({
                       type="button"
                       onClick={() => setDeskOption("new")}
                       className={cn(
-                        "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-1.5",
+                        "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-1.5 cursor-pointer",
                         deskOption === "new" 
                           ? "border-brand bg-brand/10 text-brand ring-2 ring-brand/20 shadow-xs" 
                           : "border-border/60 bg-slate-50/50 dark:bg-slate-900/40 text-foreground hover:border-border hover:bg-accent/40"
@@ -4106,16 +4182,17 @@ export function BranchDesksServicesManager({
                   )}
                 </div>
               )}
+              </div>
 
               {/* FOOTER BUTTONS */}
-              <div className="flex justify-between items-center pt-4 border-t border-border/40">
+              <div className="flex justify-between items-center px-6 py-4 border-t border-border/50 bg-muted/20 shrink-0">
                 {addStaffStep === 2 && newStaffRole === "desk_staff" ? (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => setAddStaffStep(1)}
-                    className="h-10 px-5 text-xs font-bold rounded-xl"
+                    className="h-9 px-4 text-xs font-semibold rounded-xl hover:bg-muted"
                   >
                     ← Back
                   </Button>
@@ -4125,7 +4202,7 @@ export function BranchDesksServicesManager({
                     variant="outline"
                     size="sm"
                     onClick={() => setIsAddStaffModalOpen(false)}
-                    className="h-10 px-5 text-xs font-bold rounded-xl"
+                    className="h-9 px-4 text-xs font-semibold rounded-xl hover:bg-muted"
                   >
                     Cancel
                   </Button>
@@ -4137,7 +4214,7 @@ export function BranchDesksServicesManager({
                     variant="brand" 
                     size="sm"
                     disabled={isCreatingStaff || !newStaffEmail.trim()}
-                    className="h-10 px-6 text-xs font-bold rounded-xl shadow-md shadow-brand/15 gap-2"
+                    className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-2"
                   >
                     {isCreatingStaff ? (
                       <>
@@ -4174,7 +4251,7 @@ export function BranchDesksServicesManager({
                       }
                       setAddStaffStep(2);
                     }}
-                    className="h-10 px-6 text-xs font-bold rounded-xl shadow-md shadow-brand/15 gap-2"
+                    className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-2"
                   >
                     Next <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
@@ -4188,7 +4265,7 @@ export function BranchDesksServicesManager({
                       (deskOption === "existing" && !selectedExistingDeskId) ||
                       (deskOption === "new" && !inlineDeskName.trim())
                     }
-                    className="h-10 px-6 text-xs font-bold rounded-xl shadow-md shadow-brand/15 gap-2"
+                    className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-2"
                   >
                     {isCreatingStaff ? (
                       <>
@@ -4208,250 +4285,332 @@ export function BranchDesksServicesManager({
       )}
 
       {/* Modal: Edit Staff Account & Credentials */}
-      {editingStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-lg rounded-3xl border border-border/60 bg-background/95 backdrop-blur-xl p-6 sm:p-7 shadow-2xl shadow-brand/10 space-y-5 transition-all">
+      {editingStaff && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
+          <div className="relative w-full max-w-lg max-h-[min(92vh,740px)] flex flex-col rounded-3xl border border-border/80 bg-background shadow-2xl shadow-brand/10 backdrop-blur-2xl overflow-hidden my-auto animate-in zoom-in-95 duration-200">
             {/* Header */}
-            <div className="flex items-start justify-between border-b border-border/40 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-2xl bg-brand/10 text-brand border border-brand/20 flex items-center justify-center shrink-0 shadow-xs">
+            <div className="flex items-start justify-between border-b border-border/50 px-6 py-5 shrink-0 bg-muted/20">
+              <div className="flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-brand/15 to-brand/5 text-brand border border-brand/20 flex items-center justify-center shrink-0 shadow-xs">
                   <Pencil className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black tracking-tight text-foreground">Edit Staff Account & Credentials</h3>
-                  <p className="text-xs text-muted-foreground font-medium mt-0.5">
-                    Update employee details, system role, and assigned counter desk.
+                  <h3 className="text-base font-bold tracking-tight text-foreground">Edit Staff Member</h3>
+                  <p className="text-xs text-muted-foreground font-normal mt-0.5">
+                    Update profile details, permissions, and counter desk
                   </p>
                 </div>
               </div>
               <button 
                 type="button"
                 onClick={() => setEditingStaff(null)} 
-                className="h-8 w-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-muted-foreground hover:text-foreground flex items-center justify-center transition-all font-bold shrink-0"
+                className="h-8 w-8 rounded-full bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveStaff} className="space-y-4">
-              {/* Name Fields */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                    <User className="h-3 w-3 text-brand" /> First Name
+            <form onSubmit={handleSaveStaff} className="flex flex-col flex-1 overflow-hidden">
+              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 custom-scrollbar">
+                {/* Name Fields */}
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                      <User className="h-3.5 w-3.5 text-brand" /> First Name
+                    </Label>
+                    <Input
+                      value={editStaffFirstName}
+                      onChange={(e) => setEditStaffFirstName(e.target.value)}
+                      placeholder="e.g. Ramesh"
+                      className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                      <User className="h-3.5 w-3.5 text-brand" /> Last Name
+                    </Label>
+                    <Input
+                      value={editStaffLastName}
+                      onChange={(e) => setEditStaffLastName(e.target.value)}
+                      placeholder="e.g. Patel"
+                      className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
+                    />
+                  </div>
+                </div>
+
+                {/* Email */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                    <Mail className="h-3.5 w-3.5 text-brand" /> Login Email <span className="text-destructive">*</span>
                   </Label>
                   <Input
-                    value={editStaffFirstName}
-                    onChange={(e) => setEditStaffFirstName(e.target.value)}
-                    placeholder="e.g. Ramesh"
-                    className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium"
+                    type="email"
+                    value={editStaffEmail}
+                    onChange={(e) => setEditStaffEmail(e.target.value)}
+                    placeholder="e.g. ramesh@company.com"
+                    required
+                    className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                   />
+                  <p className="text-[11px] text-muted-foreground">Used as the primary username for operator console login.</p>
                 </div>
-                <div>
-                  <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                    <User className="h-3 w-3 text-brand" /> Last Name
-                  </Label>
-                  <Input
-                    value={editStaffLastName}
-                    onChange={(e) => setEditStaffLastName(e.target.value)}
-                    placeholder="e.g. Patel"
-                    className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium"
-                  />
-                </div>
-              </div>
 
-              {/* Email */}
-              <div>
-                <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 flex items-center gap-1 mb-1.5">
-                  <Mail className="h-3 w-3 text-brand" /> Login Email *
-                </Label>
-                <Input
-                  type="email"
-                  value={editStaffEmail}
-                  onChange={(e) => setEditStaffEmail(e.target.value)}
-                  placeholder="e.g. ramesh@company.com"
-                  required
-                  className="h-10 text-xs rounded-xl bg-slate-50/50 dark:bg-slate-900/50 border-border/60 focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium"
-                />
-              </div>
-
-              {/* Role Selection */}
-              <div>
-                <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80 block mb-1.5">
-                  Role *
-                </Label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setEditStaffRole("desk_staff")}
-                    className={cn(
-                      "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-2.5",
-                      editStaffRole === "desk_staff" 
-                        ? "border-brand bg-brand/10 text-brand ring-2 ring-brand/20 shadow-xs" 
-                        : "border-border/60 bg-slate-50/50 dark:bg-slate-900/40 text-foreground hover:border-border hover:bg-accent/40"
-                    )}
-                  >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="h-7 w-7 rounded-xl bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                        <Monitor className="h-4 w-4" />
-                      </span>
-                      {editStaffRole === "desk_staff" && (
-                        <span className="h-4 w-4 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
-                          <Check className="h-2.5 w-2.5" />
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <div className="font-extrabold text-xs text-foreground">Desk Operator</div>
-                      <div className="text-[10px] text-muted-foreground font-normal mt-0.5 leading-snug">
-                        Processes tickets & operates counter desk
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setEditStaffRole("branch_admin")}
-                    className={cn(
-                      "rounded-2xl border p-3.5 text-left transition-all text-xs font-semibold flex flex-col justify-between gap-2.5",
-                      editStaffRole === "branch_admin" 
-                        ? "border-brand bg-brand/10 text-brand ring-2 ring-brand/20 shadow-xs" 
-                        : "border-border/60 bg-slate-50/50 dark:bg-slate-900/40 text-foreground hover:border-border hover:bg-accent/40"
-                    )}
-                  >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="h-7 w-7 rounded-xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center shrink-0">
-                        <ShieldCheck className="h-4 w-4" />
-                      </span>
-                      {editStaffRole === "branch_admin" && (
-                        <span className="h-4 w-4 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
-                          <Check className="h-2.5 w-2.5" />
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <div className="font-extrabold text-xs text-foreground">Branch Admin</div>
-                      <div className="text-[10px] text-muted-foreground font-normal mt-0.5 leading-snug">
-                        Full branch management & settings control
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Assigned Counter Desk (Desk Operator role only) */}
-              {editStaffRole === "desk_staff" && (
+                {/* Password / Reset Credentials */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground/80">
-                      Assigned Counter Desk
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                      <KeyRound className="h-3.5 w-3.5 text-brand" /> Password / Reset Credentials
+                      <KeyRound className="h-3.5 w-3.5 text-brand" /> Password / Login Credentials
                     </Label>
-                    <span className="text-[10px] text-brand font-extrabold bg-brand/10 px-2 py-0.5 rounded-full border border-brand/20">
-                      Services derived automatically
-                    </span>
+                    <span className="text-[11px] text-muted-foreground font-normal">Leave blank to keep existing</span>
+                    <span className="text-[11px] text-muted-foreground font-normal">Auto-filled • Click eye to view</span>
                   </div>
-                  
-                  <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar rounded-2xl border border-border/60 bg-slate-50/50 dark:bg-slate-900/40 p-2.5">
+                  <div className="relative">
+                    <Input
+                      type={showEditStaffPassword ? "text" : "password"}
+                      value={editStaffPassword}
+                      onChange={(e) => setEditStaffPassword(e.target.value)}
+                      placeholder="Enter new password (optional)"
+                      placeholder="Password"
+                      className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-mono pr-10"
+                    />
                     <button
                       type="button"
-                      onClick={() => setEditStaffDeskId(null)}
+                      onClick={() => setShowEditStaffPassword(!showEditStaffPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors p-1"
+                      title={showEditStaffPassword ? "Hide password" : "Show password"}
+                    >
+                      {showEditStaffPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">Minimum 6 characters. Enter a new password here if you wish to reset this employee's access.</p>
+                  <p className="text-[11px] text-muted-foreground">Auto-filled with the employee's current password. Modify if you wish to reset their access.</p>
+                </div>
+
+                {/* Role Selection */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold text-foreground/90">
+                      Role & Permissions <span className="text-destructive">*</span>
+                    </Label>
+                    <span className="text-[11px] text-muted-foreground font-medium">Select access level</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setEditStaffRole("desk_staff")}
                       className={cn(
-                        "w-full flex items-center justify-between rounded-xl border p-2.5 text-left text-xs font-semibold transition-all",
-                        editStaffDeskId === null 
-                          ? "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400 font-bold ring-2 ring-amber-500/20" 
-                          : "border-border/60 bg-background text-muted-foreground hover:border-border hover:text-foreground"
+                        "group relative rounded-2xl border p-4 text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer",
+                        editStaffRole === "desk_staff" 
+                          ? "border-brand bg-gradient-to-b from-brand/12 to-brand/5 ring-2 ring-brand/20 shadow-sm" 
+                          : "border-border/70 bg-card hover:border-brand/40 hover:bg-muted/30"
                       )}
                     >
-                      <span className="flex items-center gap-2">
-                        <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
-                        Unassigned (No desk assigned)
-                      </span>
-                      {editStaffDeskId === null && <Check className="h-4 w-4 text-amber-600 shrink-0" />}
+                      <div className="flex items-center justify-between w-full">
+                        <div className={cn(
+                          "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                          editStaffRole === "desk_staff" ? "bg-brand text-white shadow-xs" : "bg-muted text-muted-foreground group-hover:text-foreground"
+                        )}>
+                          <Monitor className="h-4 w-4" />
+                        </div>
+                        <div className={cn(
+                          "h-5 w-5 rounded-full flex items-center justify-center transition-all",
+                          editStaffRole === "desk_staff" 
+                            ? "bg-brand text-white shadow-xs" 
+                            : "border-2 border-border/70 bg-transparent"
+                        )}>
+                          {editStaffRole === "desk_staff" && <Check className="h-3 w-3 stroke-[3]" />}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-bold text-xs text-foreground">Desk Operator</div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                          Serves customer tickets & operates counter desk
+                        </p>
+                      </div>
                     </button>
 
-                    {branchDesks.map((d) => {
-                      const isSelected = editStaffDeskId === d.id;
-                      const deskServiceIds = state.deskServices
-                        .filter((ds) => ds.deskId === d.id)
-                        .map((ds) => ds.serviceId);
-
-                      const otherAssignedCount = state.staff.filter((st) => String(st.deskId) === String(d.id) && st.id !== editingStaff.id).length;
-
-                      return (
-                        <button
-                          type="button"
-                          key={d.id}
-                          onClick={() => setEditStaffDeskId(d.id)}
-                          className={cn(
-                            "w-full flex items-center justify-between rounded-xl border p-2.5 text-left text-xs font-medium transition-all cursor-pointer",
-                            isSelected 
-                              ? "border-brand bg-brand/10 text-brand font-bold ring-2 ring-brand/20 shadow-xs" 
-                              : "border-border/60 bg-background text-foreground hover:border-brand/40 hover:bg-accent/40"
-                          )}
-                        >
-                          <div className="space-y-1">
-                            <div className="font-extrabold text-foreground flex items-center gap-2">
-                              <Monitor className="h-3.5 w-3.5 text-brand shrink-0" />
-                              <span>{d.label}</span>
-                              {otherAssignedCount > 0 && (
-                                <span className="text-[9px] text-muted-foreground font-normal bg-accent px-1.5 py-0.5 rounded-md border border-border/40">
-                                  {otherAssignedCount} other staff assigned
-                                </span>
-                              )}
-                            </div>
-                            {deskServiceIds.length > 0 && (
-                              <div className="flex flex-wrap gap-1 pt-0.5">
-                                {deskServiceIds.map((sId) => {
-                                  const s = branchServices.find((ser) => ser.id === sId);
-                                  return s ? (
-                                    <span key={sId} className="text-[9px] text-brand bg-brand/10 border border-brand/20 px-2 py-0.5 rounded-md font-bold">
-                                      {s.name}
-                                    </span>
-                                  ) : null;
-                                })}
-                              </div>
-                            )}
-                          </div>
-                          {isSelected && <Check className="h-4 w-4 text-brand shrink-0 ml-2" />}
-                        </button>
-                      );
-                    })}
+                    <button
+                      type="button"
+                      onClick={() => setEditStaffRole("branch_admin")}
+                      className={cn(
+                        "group relative rounded-2xl border p-4 text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer",
+                        editStaffRole === "branch_admin" 
+                          ? "border-indigo-500 bg-gradient-to-b from-indigo-500/12 to-indigo-500/5 ring-2 ring-indigo-500/20 shadow-sm" 
+                          : "border-border/70 bg-card hover:border-indigo-500/40 hover:bg-muted/30"
+                      )}
+                    >
+                      <div className="flex items-center justify-between w-full">
+                        <div className={cn(
+                          "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                          editStaffRole === "branch_admin" ? "bg-indigo-600 text-white shadow-xs" : "bg-muted text-muted-foreground group-hover:text-foreground"
+                        )}>
+                          <ShieldCheck className="h-4 w-4" />
+                        </div>
+                        <div className={cn(
+                          "h-5 w-5 rounded-full flex items-center justify-center transition-all",
+                          editStaffRole === "branch_admin" 
+                            ? "bg-indigo-600 text-white shadow-xs" 
+                            : "border-2 border-border/70 bg-transparent"
+                        )}>
+                          {editStaffRole === "branch_admin" && <Check className="h-3 w-3 stroke-[3]" />}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-bold text-xs text-foreground">Branch Admin</div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                          Full branch configuration, desks, staff & reports
+                        </p>
+                      </div>
+                    </button>
                   </div>
                 </div>
-              )}
+
+                {/* Assigned Counter Desk (Desk Operator role only) */}
+                {editStaffRole === "desk_staff" && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                        <Monitor className="h-3.5 w-3.5 text-brand" /> Assigned Counter Desk
+                      </Label>
+                      <span className="text-[10px] text-brand font-semibold bg-brand/10 px-2.5 py-0.5 rounded-full border border-brand/20 flex items-center gap-1">
+                        <Sparkles className="h-2.5 w-2.5" /> Services auto-linked
+                      </span>
+                    </div>
+                    
+                    <div className="space-y-2 max-h-52 overflow-y-auto custom-scrollbar rounded-2xl border border-border/70 bg-muted/20 p-2.5">
+                      {/* Option: Unassigned */}
+                      <button
+                        type="button"
+                        onClick={() => setEditStaffDeskId(null)}
+                        className={cn(
+                          "w-full flex items-center justify-between rounded-xl border p-3 text-left text-xs transition-all cursor-pointer",
+                          editStaffDeskId === null 
+                            ? "border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-300 ring-2 ring-amber-500/20 font-semibold" 
+                            : "border-border/60 bg-background/90 text-muted-foreground hover:border-border hover:text-foreground"
+                        )}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div className={cn(
+                            "h-7 w-7 rounded-lg flex items-center justify-center shrink-0",
+                            editStaffDeskId === null ? "bg-amber-500/20 text-amber-600" : "bg-muted text-muted-foreground"
+                          )}>
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                          </div>
+                          <div>
+                            <div className="font-bold text-xs">Unassigned (Standby / Roaming)</div>
+                            <div className="text-[10px] text-muted-foreground font-normal">No permanent desk assigned to this operator</div>
+                          </div>
+                        </div>
+                        <div className={cn(
+                          "h-5 w-5 rounded-full flex items-center justify-center shrink-0 ml-2",
+                          editStaffDeskId === null ? "bg-amber-500 text-white" : "border-2 border-border/70"
+                        )}>
+                          {editStaffDeskId === null && <Check className="h-3 w-3 stroke-[3]" />}
+                        </div>
+                      </button>
+
+                      {/* Desk items */}
+                      {branchDesks.map((d) => {
+                        const isSelected = editStaffDeskId === d.id;
+                        const deskServiceIds = state.deskServices
+                          .filter((ds) => ds.deskId === d.id)
+                          .map((ds) => ds.serviceId);
+
+                        const otherAssignedCount = state.staff.filter((st) => String(st.deskId) === String(d.id) && st.id !== editingStaff.id).length;
+
+                        return (
+                          <button
+                            type="button"
+                            key={d.id}
+                            onClick={() => setEditStaffDeskId(d.id)}
+                            className={cn(
+                              "w-full flex items-center justify-between rounded-xl border p-3 text-left text-xs transition-all cursor-pointer",
+                              isSelected 
+                                ? "border-brand bg-brand/10 ring-2 ring-brand/20 shadow-xs" 
+                                : "border-border/60 bg-background/90 hover:border-brand/40 hover:bg-muted/40"
+                            )}
+                          >
+                            <div className="space-y-1.5 flex-1 pr-2">
+                              <div className="flex items-center gap-2">
+                                <Monitor className={cn("h-4 w-4 shrink-0", isSelected ? "text-brand" : "text-muted-foreground")} />
+                                <span className="font-bold text-xs text-foreground">{d.label}</span>
+                                {otherAssignedCount > 0 ? (
+                                  <span className="text-[10px] text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 dark:text-indigo-400 font-medium px-2 py-0.5 rounded-md border border-indigo-100 dark:border-indigo-800">
+                                    {otherAssignedCount} other {otherAssignedCount === 1 ? "staff" : "staff"}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400 font-medium px-2 py-0.5 rounded-md border border-emerald-100 dark:border-emerald-800">
+                                    Available
+                                  </span>
+                                )}
+                              </div>
+                              {deskServiceIds.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {deskServiceIds.map((sId) => {
+                                    const s = branchServices.find((ser) => ser.id === sId);
+                                    return s ? (
+                                      <span key={sId} className="text-[9px] text-brand bg-brand/10 border border-brand/20 px-2 py-0.5 rounded-md font-semibold">
+                                        {s.name}
+                                      </span>
+                                    ) : null;
+                                  })}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-muted-foreground italic">No specific service assigned</span>
+                              )}
+                            </div>
+                            <div className={cn(
+                              "h-5 w-5 rounded-full flex items-center justify-center shrink-0 ml-2 transition-all",
+                              isSelected ? "bg-brand text-white shadow-xs" : "border-2 border-border/70"
+                            )}>
+                              {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-border/40">
-                <Button 
-                  type="button" 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => setEditingStaff(null)}
-                  className="h-10 px-5 text-xs font-bold rounded-xl"
-                >
-                  Cancel
-                </Button>
-                <Button 
-                  type="submit" 
-                  variant="brand" 
-                  size="sm"
-                  disabled={isSavingStaff || !editStaffEmail.trim()}
-                  className="h-10 px-6 text-xs font-bold rounded-xl shadow-md shadow-brand/15 gap-2"
-                >
-                  {isSavingStaff ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...
-                    </>
-                  ) : (
-                    <>
-                      <Check className="h-3.5 w-3.5" /> Save Changes
-                    </>
-                  )}
-                </Button>
+              <div className="flex items-center justify-between px-6 py-4 border-t border-border/50 bg-muted/20 shrink-0">
+                <span className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-brand" /> Instant sync
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <Button 
+                    type="button" 
+                    variant="outline" 
+                    size="sm"
+                    onClick={() => setEditingStaff(null)}
+                    className="h-9 px-4 text-xs font-semibold rounded-xl hover:bg-muted"
+                  >
+                    Cancel
+                  </Button>
+                  <Button 
+                    type="submit" 
+                    variant="brand" 
+                    size="sm"
+                    disabled={isSavingStaff || !editStaffEmail.trim()}
+                    className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-1.5"
+                  >
+                    {isSavingStaff ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Save Changes
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Add Desk */}
@@ -4946,98 +5105,143 @@ export function BranchDesksServicesManager({
       )}
 
       {/* Modal: Edit Branch Details */}
-      {isEditingBranch && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-primary" /> Edit Branch Details
-              </h3>
-              <button onClick={() => setIsEditingBranch(false)} className="text-muted-foreground hover:text-foreground font-bold">
-                ✕
+      {isEditingBranch && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
+          <div className="relative w-full max-w-lg max-h-[min(92vh,700px)] flex flex-col rounded-3xl border border-border/80 bg-background shadow-2xl shadow-brand/10 backdrop-blur-2xl overflow-hidden my-auto animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="flex items-start justify-between border-b border-border/50 px-6 py-5 shrink-0 bg-muted/20">
+              <div className="flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-brand/15 to-brand/5 text-brand border border-brand/20 flex items-center justify-center shrink-0 shadow-xs">
+                  <Building2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold tracking-tight text-foreground">Edit Branch Details</h3>
+                  <p className="text-xs text-muted-foreground font-normal mt-0.5">
+                    Update location name, hours, contact information and address
+                  </p>
+                </div>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setIsEditingBranch(false)} 
+                className="h-8 w-8 rounded-full bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-3.5">
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 custom-scrollbar">
               <div className="space-y-1.5">
-                <Label htmlFor="branchName" className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Branch Name</Label>
+                <Label htmlFor="branchName" className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5 text-brand" /> Branch Name <span className="text-destructive">*</span>
+                </Label>
                 <Input
                   id="branchName"
                   value={editBranchName}
                   onChange={(e) => setEditBranchName(e.target.value)}
                   placeholder="e.g. Head Office"
-                  className="text-xs"
+                  className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="branchCity" className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">City</Label>
+                  <Label htmlFor="branchCity" className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-brand" /> City
+                  </Label>
                   <Input
                     id="branchCity"
                     value={editBranchCity}
                     onChange={(e) => setEditBranchCity(e.target.value)}
                     placeholder="e.g. Vadodara"
-                    className="text-xs"
+                    className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="branchHours" className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Operating Hours</Label>
+                  <Label htmlFor="branchHours" className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-brand" /> Operating Hours
+                  </Label>
                   <Input
                     id="branchHours"
                     value={editBranchHours}
                     onChange={(e) => setEditBranchHours(e.target.value)}
                     placeholder="e.g. 09:00 AM - 05:00 PM"
-                    className="text-xs font-mono"
+                    className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-mono"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="branchAddress" className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Address</Label>
+                <Label htmlFor="branchAddress" className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-brand" /> Full Address
+                </Label>
                 <Input
                   id="branchAddress"
                   value={editBranchAddress}
                   onChange={(e) => setEditBranchAddress(e.target.value)}
                   placeholder="e.g. Main Office Address, Vadodara"
-                  className="text-xs"
+                  className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="branchPhone" className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Contact Number</Label>
+                  <Label htmlFor="branchPhone" className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                    <Phone className="h-3.5 w-3.5 text-brand" /> Contact Phone
+                  </Label>
                   <Input
                     id="branchPhone"
                     value={editBranchPhone}
                     onChange={(e) => setEditBranchPhone(e.target.value)}
-                    placeholder="e.g. 547237215432"
-                    className="text-xs font-mono"
+                    placeholder="e.g. +91 98765 43210"
+                    className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-mono"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="branchEmail" className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Support Email</Label>
+                  <Label htmlFor="branchEmail" className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                    <Mail className="h-3.5 w-3.5 text-brand" /> Support Email
+                  </Label>
                   <Input
                     id="branchEmail"
                     value={editBranchEmail}
                     onChange={(e) => setEditBranchEmail(e.target.value)}
-                    placeholder="e.g. renuka@gmail.com"
-                    className="text-xs"
+                    placeholder="e.g. branch@company.com"
+                    className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-border pt-3">
-              <Button variant="outline" size="sm" onClick={() => setIsEditingBranch(false)} className="h-9">
-                Cancel
-              </Button>
-              <Button variant="brand" size="sm" onClick={handleSaveBranch} className="h-9 font-bold px-4">
-                Save Changes
-              </Button>
+            {/* Footer */}
+            <div className="flex items-center justify-between px-6 py-4 border-t border-border/50 bg-muted/20 shrink-0">
+              <span className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-brand" /> Instant sync
+              </span>
+              <div className="flex items-center gap-2.5">
+                <Button 
+                  type="button" 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setIsEditingBranch(false)} 
+                  className="h-9 px-4 text-xs font-semibold rounded-xl hover:bg-muted"
+                >
+                  Cancel
+                </Button>
+                <Button 
+                  type="button" 
+                  variant="brand" 
+                  size="sm" 
+                  onClick={handleSaveBranch} 
+                  disabled={!editBranchName.trim()}
+                  className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-1.5"
+                >
+                  <Check className="h-3.5 w-3.5" /> Save Changes
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Branch Entrance QR Code */}
@@ -5316,7 +5520,8 @@ export function BranchDesksServicesManager({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Add Kiosk Terminal */}

@@ -1859,7 +1859,7 @@ export function BranchConsoleView({
 
   if (view === "methods") {
     const companyPlan = state.companies[0]?.plan || "starter";
-    const packageConfig = planOf(companyPlan);
+    const packageConfig = planOf(companyPlan, state.packages);
 
     const ALL_METHODS = [
       { id: 1, name: "Method 1: Public Walk-in (Self Service)", desc: "Visitors scan QR code to register directly into a single general queue." },

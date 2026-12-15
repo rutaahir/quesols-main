@@ -382,6 +382,23 @@ class CompanyBranchesSummaryView(APIView):
                     else:
                         purchased = pc.default_included_qty
                         unit_price = float(pc.price_per_unit)
+
+                # Ensure package quotas are respected
+                if company.package:
+                    pkg = company.package
+                    pkg_limit = None
+                    if key == "operator_screens":
+                        pkg_limit = pkg.max_users
+                    elif key == "services":
+                        pkg_limit = pkg.max_services
+                    elif key == "paper_roll_screens":
+                        pkg_limit = pkg.max_kiosks
+                    elif key == "live_display_screens":
+                        pkg_limit = pkg.max_displays
+                    elif key == "kot_terminals":
+                        pkg_limit = pkg.max_kot_terminals
+                    if pkg_limit is not None and purchased < pkg_limit:
+                        purchased = pkg_limit
                 
                 used = 0
                 if key == "operator_screens":
@@ -444,7 +461,8 @@ class CompanyBranchesSummaryView(APIView):
                 "mode": mode,
                 "channel_type": br.channel_type,
                 "allocations": nested_allocations,
-                "token_delivery": token_delivery
+                "token_delivery": token_delivery,
+                "allocation_scope": getattr(company.package, "allocation_scope", "per_branch") if company.package else "per_branch"
             })
             
         return Response(result, status=status.HTTP_200_OK)

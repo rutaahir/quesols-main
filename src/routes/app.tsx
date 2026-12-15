@@ -43,10 +43,11 @@ const NAV: Record<string, NavItem[]> = {
   super_admin: [
     { id: "overview", label: "Platform overview", icon: LayoutDashboard },
     { id: "companies", label: "Companies", icon: Building2 },
+    { id: "packages", label: "Package Manager", icon: CreditCard },
+    { id: "plan_builder", label: "Component Pricing", icon: Settings },
     { id: "invoice_requests", label: "Invoice Requests", icon: FileText },
     { id: "leads", label: "Interested Candidates", icon: Users },
     { id: "upgrades", label: "Plan requests", icon: TrendingUp },
-    { id: "packages", label: "Packages", icon: CreditCard },
     { id: "audit", label: "Audit log", icon: ScrollText },
   ],
   company_admin: [
@@ -56,7 +57,7 @@ const NAV: Record<string, NavItem[]> = {
     { id: "staff", label: "Team", icon: Users },
     { id: "alerts", label: "Alert rules", icon: Bell },
     { id: "branding", label: "Branding", icon: Settings },
-    { id: "billing", label: "Plan & usage", icon: CreditCard },
+    { id: "billing", label: "My Plan", icon: CreditCard },
   ],
   branch_admin: [
     { id: "overview", label: "Branch overview", icon: LayoutDashboard },

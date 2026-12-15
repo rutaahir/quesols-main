@@ -51,6 +51,7 @@ import type {
   PriceChangeLog,
   Kiosk,
   InterestedCandidate,
+  Package,
 } from "./types";
 import { getApiUrl, getWsUrl } from "../api-config";
 
@@ -61,7 +62,7 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
-  
+
   const isPublicPath =
     path.startsWith("/api/public/") ||
     path.includes("/by-slug/") ||
@@ -127,7 +128,7 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
       throw new Error("Session expired. Please sign in again.");
     }
   }
-  
+
   if (!response.ok) {
     const isJson = response.headers.get("content-type")?.includes("application/json");
     const errorData = isJson ? await response.json().catch(() => ({})) : {};
@@ -184,11 +185,11 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
 
     throw new Error(msg || `HTTP error status: ${response.status}`);
   }
-  
+
   if (response.status === 204) {
     return null;
   }
-  
+
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     return response.json();
@@ -219,6 +220,7 @@ export interface QuesoleState {
   priceLogs: PriceChangeLog[];
   kiosks: Kiosk[];
   interestedCandidates: InterestedCandidate[];
+  packages: Package[];
 }
 
 interface Ctx {
@@ -265,6 +267,8 @@ interface Ctx {
       lastName?: string;
       email?: string;
       role?: "branch_admin" | "desk_staff";
+      password?: string;
+      branchId?: string;
       deskId?: string | null;
       serviceIds?: string[];
     }) => Promise<any>;
@@ -276,17 +280,20 @@ interface Ctx {
     setBranchMethod: (branchId: string, method: QueueMethod) => Promise<void>;
     registerCompany: (input: { name: string; industry: string; city: string; plan: Company["plan"]; contact: string; email: string; branchName: string; password?: string; phone?: string }) => Promise<{ companyId: string; branchId: string }>;
     addBranch: (input: Omit<Branch, "id" | "deskIds" | "serviceIds">) => Promise<string>;
-    updateBranchDetails: (branchId: string, input: { 
-      name: string; 
-      city: string; 
-      address?: string; 
-      openHours?: string; 
-      geoLat?: number; 
-      geoLng?: number; 
-      geofenceRadiusMeters?: number; 
+    updateBranchDetails: (branchId: string, input: {
+      name: string;
+      city: string;
+      address?: string;
+      openHours?: string;
+      geoLat?: number;
+      geoLng?: number;
+      geofenceRadiusMeters?: number;
       geofenceEnabled?: boolean;
       kioskPasswordHash?: string | null;
       kioskIdleTimeoutSeconds?: number;
+      mode?: "SERVICE_BASED" | "NON_SERVICE_BASED";
+      channel_type?: "ONSITE_ONLY" | "ONLINE_ONLY" | "HYBRID";
+      status?: "active" | "inactive";
     }) => Promise<void>;
     updateBranchStatus: (branchId: string, status: "active" | "inactive") => Promise<void>;
     deleteBranch: (branchId: string) => Promise<void>;
@@ -322,56 +329,62 @@ interface Ctx {
       city: string;
       contactName: string;
       email: string;
-      username?: string;
+      username?: string | undefined;
       password: string;
-      confirmPassword?: string;
+      confirmPassword?: string | undefined;
       phone: string;
       itemizedSelections: Record<string, number>;
-      branches?: any[];
-      companyAddons?: Record<string, number>;
-      durationMonths?: number;
-      quoteId?: string;
-      simulateFailure?: boolean;
-      portalName?: string;
-      logoUrl?: string;
-      primaryColor?: string;
-      displayAddress?: string;
-      enabledCustomerFields?: string[];
-      enabledBookingFields?: string[];
-      enabledNotificationChannels?: string[];
-      companySlug?: string;
-      website?: string;
-      hpField?: string;
-      paymentMode?: "online" | "invoice_request";
+      branches?: any[] | undefined;
+      companyAddons?: Record<string, number> | undefined;
+      durationMonths?: number | undefined;
+      quoteId?: string | undefined;
+      simulateFailure?: boolean | undefined;
+      portalName?: string | undefined;
+      logoUrl?: string | undefined;
+      primaryColor?: string | undefined;
+      displayAddress?: string | undefined;
+      enabledCustomerFields?: string[] | undefined;
+      enabledBookingFields?: string[] | undefined;
+      enabledNotificationChannels?: string[] | undefined;
+      companySlug?: string | undefined;
+      website?: string | undefined;
+      hpField?: string | undefined;
+      paymentMode?: "online" | "invoice_request" | undefined;
       invoiceDetails?: any;
+      isPredefinedPackage?: boolean | undefined;
+      planSelectionMode?: string | undefined;
     }) => Promise<{ companyId: string; branchId: string; paymentMode?: string; onboardingStatus?: string }>;
-      checkoutUpgrade: (input: {
-        branches: any[];
-        durationMonths: number;
-        quoteId?: string;
-        simulateFailure?: boolean;
-      }) => Promise<{ status: "success" | "approval_required"; message: string; upgrade_request_id?: string; purchased_amount?: number }>;
-      regenerateKioskPin: (kioskId: string) => Promise<any>;
-      updateKiosk: (kioskId: string, input: { status?: "active" | "inactive" }) => Promise<void>;
-      saveRegistrationStep1: (input: {
-        companyName: string;
-        industry: string;
-        customIndustry?: string;
-        country: string;
-        state: string;
-        city: string;
-        address: string;
-        contactName: string;
-        email: string;
-        username?: string;
-        password: string;
-        phone: string;
-        countryCode: string;
-        website?: string;
-      }) => Promise<any>;
-      updateCandidateStatus: (candidateId: number, status: string, notes?: string) => Promise<void>;
-    };
-  }
+    checkoutUpgrade: (input: {
+      branches: any[];
+      durationMonths: number;
+      quoteId?: string | undefined;
+      simulateFailure?: boolean | undefined;
+    }) => Promise<{ status: "success" | "approval_required"; message: string; upgrade_request_id?: string; purchased_amount?: number }>;
+    regenerateKioskPin: (kioskId: string) => Promise<any>;
+    updateKiosk: (kioskId: string, input: { status?: "active" | "inactive" }) => Promise<void>;
+    saveRegistrationStep1: (input: {
+      companyName: string;
+      industry: string;
+      customIndustry?: string | undefined;
+      country: string;
+      state: string;
+      city: string;
+      address: string;
+      contactName: string;
+      email: string;
+      username?: string | undefined;
+      password: string;
+      phone: string;
+      countryCode: string;
+      website?: string | undefined;
+    }) => Promise<any>;
+    updateCandidateStatus: (candidateId: number, status: string, notes?: string) => Promise<void>;
+    createPackage: (pkg: Partial<Package>) => Promise<any>;
+    updatePackage: (id: string | number, pkg: Partial<Package>) => Promise<any>;
+    deletePackage: (id: string | number) => Promise<any>;
+    loadData: () => Promise<void>;
+  };
+}
 
 function mapPackageToPlanId(packageName: string): PlanTier {
   if (!packageName) return "starter";
@@ -412,6 +425,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
     priceLogs: [],
     kiosks: [],
     interestedCandidates: [],
+    packages: [],
   }));
   const [session, setSessionState] = useState<Session | null>(() => {
     if (typeof window === "undefined") return null;
@@ -450,17 +464,19 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
       const token = typeof window !== "undefined" ? localStorage.getItem("quesole.access_token") : null;
       const hasAuth = Boolean(session && token);
 
-      // Always fetch public billing components, solution types, delivery methods, and duration tiers
+      // Always fetch public billing components, solution types, delivery methods, duration tiers, and predefined packages
       const [
         planComponentsData,
         solutionTypesData,
         tokenDeliveryMethodsData,
         durationTiersData,
+        packagesData,
       ] = await Promise.all([
         apiFetch("/api/billing/plan-components/").catch(() => []),
         apiFetch("/api/billing/solution-types/").catch(() => []),
         apiFetch("/api/billing/token-delivery-methods/").catch(() => []),
         apiFetch("/api/billing/duration-tiers/").catch(() => []),
+        apiFetch("/api/packages/").catch(() => []),
       ]);
 
       // Only fetch protected data if user is authenticated (prevents 401 Unauthorized errors on public pages)
@@ -482,7 +498,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         kiosksData,
         interestedCandidatesData,
       ] = hasAuth
-        ? await Promise.all([
+          ? await Promise.all([
             session?.role === "super_admin"
               ? apiFetch("/api/companies/").catch(() => [])
               : session?.companyId
@@ -506,30 +522,30 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
               ? apiFetch("/api/interested-candidates/").catch(() => [])
               : Promise.resolve([]),
           ])
-        : [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []];
+          : [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []];
 
       const formattedCompanies = Array.isArray(companiesData) ? companiesData : [companiesData].filter(Boolean);
       const fetchedComponents = Array.isArray(planComponentsData) && planComponentsData.length > 0
         ? planComponentsData.map((pc: any) => ({
-            id: String(pc.id),
-            key: pc.key,
-            label: pc.label,
-            description: pc.description || "",
-            unit_label: pc.unit_label || "unit",
-            default_included_qty: Number(pc.default_included_qty),
-            price_per_unit: Number(pc.price_per_unit),
-            is_toggle: Boolean(pc.is_toggle),
-            min_qty: Number(pc.min_qty || 0),
-            max_qty: pc.max_qty !== null ? Number(pc.max_qty) : null,
-            is_active: Boolean(pc.is_active),
-            category: pc.category || "ADDON",
-            branch_mode_scope: pc.branch_mode_scope || "BOTH",
-            pricing_type: pc.pricing_type || "PER_UNIT",
-            max_qty_per_branch: pc.max_qty_per_branch !== null ? Number(pc.max_qty_per_branch) : null,
-            is_addon_only: Boolean(pc.is_addon_only),
-            display_order: Number(pc.display_order || 0),
-            icon_key: pc.icon_key || "",
-          }))
+          id: String(pc.id),
+          key: pc.key,
+          label: pc.label,
+          description: pc.description || "",
+          unit_label: pc.unit_label || "unit",
+          default_included_qty: Number(pc.default_included_qty),
+          price_per_unit: Number(pc.price_per_unit),
+          is_toggle: Boolean(pc.is_toggle),
+          min_qty: Number(pc.min_qty || 0),
+          max_qty: pc.max_qty !== null ? Number(pc.max_qty) : null,
+          is_active: Boolean(pc.is_active),
+          category: pc.category || "ADDON",
+          branch_mode_scope: pc.branch_mode_scope || "BOTH",
+          pricing_type: pc.pricing_type || "PER_UNIT",
+          max_qty_per_branch: pc.max_qty_per_branch !== null ? Number(pc.max_qty_per_branch) : null,
+          is_addon_only: Boolean(pc.is_addon_only),
+          display_order: Number(pc.display_order || 0),
+          icon_key: pc.icon_key || "",
+        }))
         : [];
 
       setState({
@@ -544,7 +560,11 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
             state: c.state || "",
             country: c.country || "India",
             customIndustry: c.custom_industry || "",
-            plan: mapPackageToPlanId(c.package_name || c.plan),
+            plan: c.package_name || c.plan || "Starter",
+            packageId: c.package ? String(c.package) : (c.package_details?.id ? String(c.package_details.id) : null),
+            packageName: c.package_name || c.package_details?.name || "",
+            packageDetails: c.package_details || null,
+            subscriptionDetails: c.subscription_details || null,
             status: c.status || "active",
             onboardingStatus: c.onboarding_status || "active",
             hasPurchasedPlan: c.onboarding_status === "active",
@@ -566,27 +586,29 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         branches: (Array.isArray(branchesData) ? branchesData : [])
           .filter((b: any) => b && typeof b === "object" && b.id)
           .map((b: any) => ({
-          id: String(b.id),
-          companyId: String(b.company),
-          name: b.name,
-          city: b.city,
-          address: b.address || "",
-          method: b.method || 1,
-          enabledMethods: (b.enabled_methods && b.enabled_methods.length > 0) ? b.enabled_methods.map(Number) : (b.enabledMethods && b.enabledMethods.length > 0 ? b.enabledMethods.map(Number) : [1, 2, 3, 4]),
-          openHours: b.operating_hours_summary || "09:00 - 17:00",
-          deskIds: (b.desks || []).map((d: any) => String(d.id || d)),
-          serviceIds: (b.services || []).map((s: any) => String(s.id || s)),
-          status: b.status || "active",
-          slug: b.slug || "",
-          geoLat: b.geo_lat !== null ? Number(b.geo_lat) : undefined,
-          geoLng: b.geo_lng !== null ? Number(b.geo_lng) : undefined,
-          geofenceRadiusMeters: b.geofence_radius_meters !== null ? Number(b.geofence_radius_meters) : undefined,
-          geofenceEnabled: b.geofence_enabled !== null ? Boolean(b.geofence_enabled) : undefined,
-          kioskPasswordHash: b.kiosk_password_hash || null,
-          kioskIdleTimeoutSeconds: b.kiosk_idle_timeout_seconds !== null ? Number(b.kiosk_idle_timeout_seconds) : undefined,
-          mode: b.mode,
-          channel_type: b.channel_type || "ONSITE_ONLY",
-        })),
+            id: String(b.id),
+            companyId: String(b.company),
+            name: b.name,
+            city: b.city,
+            address: b.address || "",
+            method: b.method || 1,
+            enabledMethods: (b.enabled_methods && b.enabled_methods.length > 0) ? b.enabled_methods.map(Number) : (b.enabledMethods && b.enabledMethods.length > 0 ? b.enabledMethods.map(Number) : [1, 2, 3, 4]),
+            openHours: (b.operating_hours && typeof b.operating_hours === "object" && b.operating_hours.display)
+              ? b.operating_hours.display
+              : (b.operating_hours_summary || (typeof b.operating_hours === "string" ? b.operating_hours : "") || "09:00 – 18:00"),
+            deskIds: (b.desks || []).map((d: any) => String(d.id || d)),
+            serviceIds: (b.services || []).map((s: any) => String(s.id || s)),
+            status: b.status || "active",
+            slug: b.slug || "",
+            geoLat: b.geo_lat !== null ? Number(b.geo_lat) : undefined,
+            geoLng: b.geo_lng !== null ? Number(b.geo_lng) : undefined,
+            geofenceRadiusMeters: b.geofence_radius_meters !== null ? Number(b.geofence_radius_meters) : undefined,
+            geofenceEnabled: b.geofence_enabled !== null ? Boolean(b.geofence_enabled) : undefined,
+            kioskPasswordHash: b.kiosk_password_hash || null,
+            kioskIdleTimeoutSeconds: b.kiosk_idle_timeout_seconds !== null ? Number(b.kiosk_idle_timeout_seconds) : undefined,
+            mode: b.mode,
+            channel_type: b.channel_type || "ONSITE_ONLY",
+          })),
         desks: (Array.isArray(desksData) ? desksData : []).map((d: any) => ({
           id: String(d.id),
           branchId: String(d.branch),
@@ -626,7 +648,8 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
             status: u.is_active ? "online" : "offline",
             servedToday: 0,
             avgHandleMin: 0,
-            deskId: assignedDesk ? String(assignedDesk.id) : null
+            deskId: assignedDesk ? String(assignedDesk.id) : null,
+            plainPassword: u.plain_password || "admin123"
           };
         }),
         tickets: (Array.isArray(ticketsData) ? ticketsData : []).map((t: any) => ({
@@ -763,7 +786,28 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           created_at: k.created_at,
           updated_at: k.updated_at
         })),
-        interestedCandidates: Array.isArray(interestedCandidatesData) ? interestedCandidatesData : []
+        interestedCandidates: Array.isArray(interestedCandidatesData) ? interestedCandidatesData : [],
+        packages: (Array.isArray(packagesData) ? packagesData : []).map((pkg: any) => ({
+          id: pkg.id,
+          name: pkg.name,
+          description: pkg.description || "",
+          badge: pkg.badge || "",
+          max_branches: Number(pkg.max_branches || 1),
+          max_users: Number(pkg.max_users || 1),
+          max_services: Number(pkg.max_services || 1),
+          max_kiosks: Number(pkg.max_kiosks || 0),
+          max_displays: Number(pkg.max_displays || 0),
+          max_kot_terminals: Number(pkg.max_kot_terminals || 0),
+          price_monthly: Number(pkg.price_monthly || 0),
+          price_yearly: Number(pkg.price_yearly || 0),
+          discount_percentage: Number(pkg.discount_percentage || 0),
+          feature_flags: pkg.feature_flags || {},
+          allocation_scope: (pkg.allocation_scope || "per_branch") as "per_branch" | "total_pool",
+          is_active: Boolean(pkg.is_active),
+          display_order: Number(pkg.display_order || 0),
+          created_at: pkg.created_at,
+          updated_at: pkg.updated_at,
+        }))
       });
     } catch (err) {
       console.error("Failed to load backend data:", err);
@@ -841,13 +885,13 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           devOtp: data.dev_otp as string | undefined,
         };
       }
-      
+
       const access = data.access;
       const refresh = data.refresh;
-      
+
       let rawRole = String(data.user.role || "");
       let role: Role = (rawRole === "desk_staff" ? "operator" : rawRole) as Role;
-      
+
       const newSession: Session = {
         role,
         name: data.user.name,
@@ -861,11 +905,11 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         onboardingStatus: data.user.onboardingStatus || "",
         companySlug: data.user.companySlug || "",
       };
-      
+
       localStorage.setItem("quesole.access_token", access);
       localStorage.setItem("quesole.refresh_token", refresh);
       persist(newSession);
-      
+
       return newSession;
     } catch (err: any) {
       throw new Error(err.message || "Invalid credentials");
@@ -946,7 +990,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         await apiFetch(`/api/desks/${session.deskId}/`, {
           method: "PATCH",
           body: JSON.stringify({ status: "offline" }),
-        }).catch(() => {});
+        }).catch(() => { });
       } catch (err) {
         console.warn("Failed to release desk on logout:", err);
       }
@@ -1028,7 +1072,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         if (status === "served") actionStr = "complete";
         if (status === "skipped") actionStr = "skip";
         if (status === "hold") actionStr = "hold";
-        
+
         setState((prev) => ({
           ...prev,
           tickets: prev.tickets.map((t) =>
@@ -1164,14 +1208,17 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
       },
 
       async addBranch(input: Omit<Branch, "id" | "deskIds" | "serviceIds">) {
+        const cleanSlug = input.slug || input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
         const res = await apiFetch("/api/branches/", {
           method: "POST",
           body: JSON.stringify({
             name: input.name,
-            slug: input.slug || input.name.toLowerCase().replace(/\s+/g, "-"),
+            slug: cleanSlug,
             city: input.city,
             address: input.address,
-            open_hours: input.openHours || "09:00 – 18:00",
+            operating_hours: { display: input.openHours || "09:00 – 18:00", raw: input.openHours || "09:00 – 18:00" },
+            mode: input.mode || "SERVICE_BASED",
+            channel_type: input.channel_type || "HYBRID",
             timezone: "Asia/Kolkata",
             status: input.status || "active",
             geo_lat: input.geoLat !== undefined ? input.geoLat : null,
@@ -1180,33 +1227,44 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
             geofence_enabled: input.geofenceEnabled !== undefined ? input.geofenceEnabled : true,
           })
         });
-        loadData();
+        await loadData();
         return String(res.id);
       },
 
-      async updateBranchDetails(branchId: string, input: { 
-        name: string; 
-        city: string; 
-        address?: string; 
-        openHours?: string; 
-        geoLat?: number; 
-        geoLng?: number; 
-        geofenceRadiusMeters?: number; 
+      async updateBranchDetails(branchId: string, input: {
+        name: string;
+        city: string;
+        address?: string;
+        openHours?: string;
+        geoLat?: number;
+        geoLng?: number;
+        geofenceRadiusMeters?: number;
         geofenceEnabled?: boolean;
         kioskPasswordHash?: string | null;
         kioskIdleTimeoutSeconds?: number;
+        mode?: "SERVICE_BASED" | "NON_SERVICE_BASED";
+        channel_type?: "ONSITE_ONLY" | "ONLINE_ONLY" | "HYBRID";
+        status?: "active" | "inactive";
+        slug?: string;
       }) {
         const body: Record<string, any> = {
           name: input.name,
-          slug: input.name.toLowerCase().replace(/\s+/g, "-"),
           city: input.city,
           address: input.address,
-          open_hours: input.openHours,
           geo_lat: input.geoLat,
           geo_lng: input.geoLng,
           geofence_radius_meters: input.geofenceRadiusMeters,
           geofence_enabled: input.geofenceEnabled,
         };
+        if (input.slug) {
+          body["slug"] = input.slug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        }
+        if (input.openHours !== undefined) {
+          body["operating_hours"] = { display: input.openHours, raw: input.openHours };
+        }
+        if (input.mode) body["mode"] = input.mode;
+        if (input.channel_type) body["channel_type"] = input.channel_type;
+        if (input.status) body["status"] = input.status;
         if (input.kioskPasswordHash !== undefined) {
           body["kiosk_password_hash"] = input.kioskPasswordHash;
         }
@@ -1218,7 +1276,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           method: "PATCH",
           body: JSON.stringify(body)
         });
-        loadData();
+        await loadData();
       },
 
       async updateCompanyBranding(companyId: string, input: any) {
@@ -1280,7 +1338,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         await apiFetch(`/api/appointments/${appointmentId}/`, {
           method: "PATCH",
           body: JSON.stringify({ status: "cancelled" })
-        }).catch(() => {});
+        }).catch(() => { });
         loadData();
       },
 
@@ -1288,14 +1346,14 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         await apiFetch(`/api/alerts/${alertId}/`, {
           method: "PATCH",
           body: JSON.stringify({ read: true })
-        }).catch(() => {});
+        }).catch(() => { });
         loadData();
       },
 
       async readAllAlerts() {
         await apiFetch("/api/alerts/read-all/", {
           method: "POST"
-        }).catch(() => {});
+        }).catch(() => { });
         loadData();
       },
 
@@ -1305,7 +1363,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           await apiFetch(`/api/alert-rules/${ruleId}/`, {
             method: "PATCH",
             body: JSON.stringify({ enabled: !rule.enabled })
-          }).catch(() => {});
+          }).catch(() => { });
           loadData();
         }
       },
@@ -1353,37 +1411,37 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
 
       async updateDesk(deskId: string, input: { name?: string; label?: string; isActive?: boolean; serviceIds?: string[]; assignedStaffId?: string | null; assignedStaffIds?: string[]; isOnlineBookingDesk?: boolean }) {
         const nameToUpdate = input.name || input.label;
-        
+
         let targetStaffIds: string[] | undefined = undefined;
         if (input.assignedStaffIds !== undefined) {
           targetStaffIds = input.assignedStaffIds.map(String);
         } else if (input.assignedStaffId !== undefined) {
           targetStaffIds = input.assignedStaffId ? [String(input.assignedStaffId)] : [];
         }
-        
+
         setState((prev) => ({
           ...prev,
           desks: prev.desks.map((d) =>
             String(d.id) === String(deskId)
               ? ({
-                  ...d,
-                  label: nameToUpdate !== undefined ? nameToUpdate : d.label,
-                  isActive: input.isActive !== undefined ? input.isActive : d.isActive,
-                  staffId: targetStaffIds !== undefined ? (targetStaffIds[0] || null) : d.staffId,
-                  staffIds: targetStaffIds !== undefined ? targetStaffIds : d.staffIds,
-                  isOnlineBookingDesk: input.isOnlineBookingDesk !== undefined ? input.isOnlineBookingDesk : d.isOnlineBookingDesk,
-                } as Desk)
+                ...d,
+                label: nameToUpdate !== undefined ? nameToUpdate : d.label,
+                isActive: input.isActive !== undefined ? input.isActive : d.isActive,
+                staffId: targetStaffIds !== undefined ? (targetStaffIds[0] || null) : d.staffId,
+                staffIds: targetStaffIds !== undefined ? targetStaffIds : d.staffIds,
+                isOnlineBookingDesk: input.isOnlineBookingDesk !== undefined ? input.isOnlineBookingDesk : d.isOnlineBookingDesk,
+              } as Desk)
               : d
           ),
           staff: targetStaffIds !== undefined
             ? prev.staff.map((st) => {
-                if (targetStaffIds!.includes(String(st.id))) {
-                  return { ...st, deskId: String(deskId) };
-                } else if (String(st.deskId) === String(deskId)) {
-                  return { ...st, deskId: null };
-                }
-                return st;
-              })
+              if (targetStaffIds!.includes(String(st.id))) {
+                return { ...st, deskId: String(deskId) };
+              } else if (String(st.deskId) === String(deskId)) {
+                return { ...st, deskId: null };
+              }
+              return st;
+            })
             : prev.staff,
         }));
 
@@ -1424,7 +1482,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
             });
 
             await Promise.all(toDelete.map((a: any) =>
-              apiFetch(`/api/desk-staff-assignments/${a.id}/`, { method: "DELETE" }).catch(() => {})
+              apiFetch(`/api/desk-staff-assignments/${a.id}/`, { method: "DELETE" }).catch(() => { })
             ));
 
             const now = new Date().toISOString();
@@ -1463,7 +1521,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           const userAssignments = allAssignments.filter((a: any) => String(a.user) === String(userId));
 
           await Promise.all(userAssignments.map((a: any) =>
-            apiFetch(`/api/desk-staff-assignments/${a.id}/`, { method: "DELETE" }).catch(() => {})
+            apiFetch(`/api/desk-staff-assignments/${a.id}/`, { method: "DELETE" }).catch(() => { })
           ));
 
           if (deskId) {
@@ -1529,13 +1587,13 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         // Find existing mappings for this desk
         const existing = stateRef.current.deskServices.filter((ds) => String(ds.deskId) === String(deskId));
         for (const ds of existing) {
-          await apiFetch(`/api/desk-services/${ds.id}/`, { method: "DELETE" }).catch(() => {});
+          await apiFetch(`/api/desk-services/${ds.id}/`, { method: "DELETE" }).catch(() => { });
         }
         for (const sId of serviceIds) {
           await apiFetch("/api/desk-services/", {
             method: "POST",
             body: JSON.stringify({ desk: deskId, service: sId }),
-          }).catch(() => {});
+          }).catch(() => { });
         }
 
         // Auto-sync user_services for all staff members assigned to this desk
@@ -1551,13 +1609,13 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         // Find existing mappings for this user
         const existing = stateRef.current.userServices.filter((us) => us.userId === userId);
         for (const us of existing) {
-          await apiFetch(`/api/user-services/${us.id}/`, { method: "DELETE" }).catch(() => {});
+          await apiFetch(`/api/user-services/${us.id}/`, { method: "DELETE" }).catch(() => { });
         }
         for (const sId of serviceIds) {
           await apiFetch("/api/user-services/", {
             method: "POST",
             body: JSON.stringify({ user: userId, service: sId }),
-          }).catch(() => {});
+          }).catch(() => { });
         }
         loadData();
       },
@@ -1606,6 +1664,9 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         lastName?: string;
         email?: string;
         role?: "branch_admin" | "desk_staff";
+        password?: string;
+        branchId?: string;
+        deskId?: string | null;
         serviceIds?: string[];
       }) {
         const body: Record<string, any> = {};
@@ -1613,12 +1674,20 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         if (input.lastName !== undefined) body["last_name"] = input.lastName;
         if (input.email !== undefined) body["email"] = input.email;
         if (input.role !== undefined) body["role"] = input.role;
+        if (input.branchId !== undefined && input.branchId) body["branch"] = input.branchId;
+        if (input.password !== undefined && input.password.trim()) {
+          body["password"] = input.password.trim();
+        }
 
         if (Object.keys(body).length > 0) {
           await apiFetch(`/api/users/${userId}/`, {
             method: "PATCH",
             body: JSON.stringify(body)
-          }).catch(() => {});
+          });
+        }
+
+        if (input.deskId !== undefined) {
+          await actions.assignStaffToDesk(userId, input.deskId);
         }
 
         if (input.serviceIds !== undefined) {
@@ -1637,7 +1706,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
             status: "offline"
           })
         });
-        await Promise.all(serviceIds.map(sid => 
+        await Promise.all(serviceIds.map(sid =>
           apiFetch("/api/desk-services/", {
             method: "POST",
             body: JSON.stringify({ desk: res.id, service: sid })
@@ -1709,7 +1778,7 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           method: "POST",
           body: JSON.stringify({ package_id: packageId, billing_cycle: billingCycle })
         });
-        
+
         if (res.checkout_url) {
           let url = res.checkout_url;
           if (url.startsWith("/")) {
@@ -1845,6 +1914,8 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
         hpField?: string;
         paymentMode?: "online" | "invoice_request";
         invoiceDetails?: any;
+        isPredefinedPackage?: boolean;
+        planSelectionMode?: string;
       }) {
         if (input.simulateFailure) {
           throw new Error("Simulated Payment Gateway Authorization Failed. Please check card credentials and retry.");
@@ -1854,6 +1925,8 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           method: "POST",
           body: JSON.stringify({
             name: input.companyName,
+            package: input.branches?.[0]?.packageName || input.packageName,
+            packageName: input.branches?.[0]?.packageName || input.packageName,
             industry: input.industry,
             city: input.city,
             contact: input.contactName,
@@ -1868,6 +1941,8 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
             company_addons: input.companyAddons,
             duration_months: input.durationMonths || 1,
             quote_id: input.quoteId,
+            is_predefined_package: input.isPredefinedPackage,
+            plan_selection_mode: input.planSelectionMode,
             portal_name: input.portalName,
             logo_url: input.logoUrl,
             primary_color: input.primaryColor,
@@ -1983,6 +2058,35 @@ export function QuesoleProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify({ status, ...(notes !== undefined ? { notes } : {}) }),
         });
         await loadData();
+      },
+
+      async createPackage(pkg: Partial<Package>) {
+        const res = await apiFetch("/api/packages/", {
+          method: "POST",
+          body: JSON.stringify(pkg),
+        });
+        await loadData();
+        return res;
+      },
+
+      async updatePackage(id: string | number, pkg: Partial<Package>) {
+        const res = await apiFetch(`/api/packages/${id}/`, {
+          method: "PATCH",
+          body: JSON.stringify(pkg),
+        });
+        await loadData();
+        return res;
+      },
+
+      async deletePackage(id: string | number) {
+        await apiFetch(`/api/packages/${id}/`, {
+          method: "DELETE",
+        });
+        await loadData();
+      },
+
+      async loadData() {
+        await loadData();
       }
     };
   }, [loadData]);
@@ -2084,8 +2188,8 @@ export function companyStats(state: QuesoleState, companyId: string) {
   const todayStr = new Date().toISOString().split("T")[0];
   const apptsToday = state.appointments
     ? state.appointments.filter(
-        (a) => branchIds.has(String(a.branchId)) && a.date === todayStr && a.status === "confirmed"
-      ).length
+      (a) => branchIds.has(String(a.branchId)) && a.date === todayStr && a.status === "confirmed"
+    ).length
     : 0;
 
   return {
@@ -2105,8 +2209,36 @@ export function companyStats(state: QuesoleState, companyId: string) {
   };
 }
 
-export function planOf(id: string) {
-  return PLANS.find((p) => p.id === id) ?? PLANS[1]!;
+export function planOf(id: string, packages?: Package[]) {
+  if (packages && packages.length > 0) {
+    const pkg = packages.find(
+      (p) => String(p.id) === String(id) || p.name.toLowerCase() === String(id).toLowerCase()
+    );
+    if (pkg) {
+      const methods: number[] = [1];
+      if (pkg.feature_flags?.has_services !== false) methods.push(2);
+      if (pkg.max_displays > 0 || pkg.feature_flags?.has_live_display) methods.push(3);
+      if (pkg.feature_flags?.online_appointments) methods.push(4);
+      return {
+        id: String(pkg.id),
+        name: pkg.name,
+        monthly: Number(pkg.price_monthly),
+        annual: Number(pkg.price_yearly),
+        tagline: pkg.description,
+        recommended: Boolean(
+          pkg.badge?.toLowerCase().includes("popular") || pkg.name.toLowerCase().includes("standard")
+        ),
+        maxBranches: pkg.max_branches,
+        maxDesks: pkg.max_users,
+        methods,
+        features: [],
+      };
+    }
+  }
+  return (
+    PLANS.find((p) => p.id === id || p.name.toLowerCase() === String(id).toLowerCase()) ??
+    PLANS[1]!
+  );
 }
 
 export function positionOf(state: QuesoleState, ticketId: string) {

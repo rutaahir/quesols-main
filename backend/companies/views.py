@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.views import APIView
@@ -14,7 +15,15 @@ from core.models import PlatformSetting
 from core.throttles import CompanySignupThrottle
 from core.honeypot import validate_honeypot
 from companies.models import Company
-from billing.models import Subscription
+from billing.models import (
+    Subscription,
+    Package,
+    PlanComponent,
+    CompanyPlanAllocation,
+    PlanPurchase,
+    TokenDeliveryMethod,
+    SubscriptionDurationTier,
+)
 from accounts.models import User
 from companies.serializers import CompanyRegistrationSerializer
 from audit.utils import log_audit
@@ -47,18 +56,43 @@ class CompanyRegistrationView(APIView):
             if "admin_last_name" not in raw_data:
                 raw_data["admin_last_name"] = last_name
                 
-        plan_name = raw_data.get("plan", "Starter").lower()
-        db_plan_name = "Starter"
-        if "growth" in plan_name or "standard" in plan_name or "advanced" in plan_name:
-            db_plan_name = "Standard"
-        elif "enterprise" in plan_name:
-            db_plan_name = "Enterprise"
+        # Dynamic Package resolution
+        pkg = None
+        req_pkg = raw_data.get("package") or raw_data.get("package_id")
+        if req_pkg:
+            if isinstance(req_pkg, int) or (isinstance(req_pkg, str) and req_pkg.isdigit()):
+                pkg = Package.objects.filter(id=int(req_pkg), is_active=True).first()
+            elif isinstance(req_pkg, str):
+                pkg = Package.objects.filter(name__iexact=req_pkg.strip(), is_active=True).first()
         
-        from billing.models import Package
-        pkg = Package.objects.filter(name__iexact=db_plan_name, is_active=True).first()
+        if not pkg:
+            # Check branches for packageName or package_id
+            for b in raw_data.get("branches", []):
+                b_pkg = b.get("packageName") or b.get("package_id") or b.get("package")
+                if b_pkg:
+                    if isinstance(b_pkg, int) or (isinstance(b_pkg, str) and str(b_pkg).isdigit()):
+                        pkg = Package.objects.filter(id=int(b_pkg), is_active=True).first()
+                    elif isinstance(b_pkg, str):
+                        pkg = Package.objects.filter(name__iexact=b_pkg.strip(), is_active=True).first()
+                    if pkg:
+                        break
+
+        if not pkg:
+            plan_name = str(raw_data.get("plan") or raw_data.get("packageName") or "").strip()
+            if plan_name:
+                pkg = Package.objects.filter(name__iexact=plan_name, is_active=True).first()
+                if not pkg:
+                    if any(w in plan_name.lower() for w in ["growth", "standard", "advanced"]):
+                        pkg = Package.objects.filter(name__icontains="Standard", is_active=True).first()
+                    elif "enterprise" in plan_name.lower():
+                        pkg = Package.objects.filter(name__icontains="Enterprise", is_active=True).first()
+                    elif "pro" in plan_name.lower():
+                        pkg = Package.objects.filter(name__icontains="Pro", is_active=True).first()
+
         if not pkg:
             pkg = Package.objects.filter(is_active=True).first()
-        if pkg and "package" not in raw_data:
+        
+        if pkg:
             raw_data["package"] = pkg.id
                 
         if "password" in raw_data:
@@ -112,7 +146,6 @@ class CompanyRegistrationView(APIView):
         data = serializer.validated_data
 
         # Validate branches mandatory component constraints
-        from billing.models import PlanComponent
         branches_comp = PlanComponent.objects.filter(key="branches", is_active=True).first()
         branches_data = raw_data.get("branches", [])
         if branches_comp and getattr(branches_comp, "is_mandatory", False):
@@ -125,10 +158,10 @@ class CompanyRegistrationView(APIView):
         # Validate each branch configuration against PricingEngine limits and mandatory components
         from billing.services.pricing_engine import PricingEngine
         for b_cfg in branches_data:
-            b_mode = b_cfg.get("mode", "NON_SERVICE_BASED")
-            service_qty = int(b_cfg.get("service_qty", 0))
-            operator_qty = int(b_cfg.get("operator_qty", 0))
-            kiosk_qty = int(b_cfg.get("kiosk_qty", 0))
+            b_mode = b_cfg.get("mode", "SERVICE_BASED" if int(b_cfg.get("service_qty", b_cfg.get("serviceQty", 0))) > 0 else "NON_SERVICE_BASED")
+            service_qty = int(b_cfg.get("service_qty", b_cfg.get("serviceQty", 0)))
+            operator_qty = int(b_cfg.get("operator_qty", b_cfg.get("operatorQty", 0)))
+            kiosk_qty = int(b_cfg.get("kiosk_qty", b_cfg.get("kioskQty", 0)))
             addons = b_cfg.get("addons", {})
             extra_desks = int(addons.get("operator_screens", 0))
             extra_kiosks = int(addons.get("paper_roll_screens", 0))
@@ -213,7 +246,6 @@ class CompanyRegistrationView(APIView):
 
                     # Clean up existing pending allocations, branches, and subscriptions for this company to prevent unique collisions
                     from branches.models import Branch
-                    from billing.models import CompanyPlanAllocation, Subscription
                     Branch.objects.filter(company=company).delete()
                     CompanyPlanAllocation.objects.filter(company=company).delete()
                     Subscription.objects.filter(company=company, status__in=["pending", "pending_payment"]).delete()
@@ -255,25 +287,33 @@ class CompanyRegistrationView(APIView):
                 )
 
                 # Create itemized PlanComponent allocations and PlanPurchase
-                from billing.models import PlanComponent, CompanyPlanAllocation, PlanPurchase, TokenDeliveryMethod, SubscriptionDurationTier
                 from billing.services.pricing_engine import PricingEngine
                 from django.core import signing
                 
+                # Map branches configurations for PricingEngine
+                branches_data = raw_data.get("branches", [])
+                company_addons = request.data.get("company_addons", {})
+                duration_months = int(request.data.get("duration_months", 1))
+
                 # Fetch quote_id
-                quote_id = request.data.get("quote_id")
+                quote_id = request.data.get("quote_id") or raw_data.get("quote_id")
+
+                is_predefined = bool(
+                    raw_data.get("is_predefined_package") or
+                    request.data.get("is_predefined_package") or
+                    raw_data.get("plan_selection_mode") == "predefined" or
+                    (isinstance(quote_id, str) and quote_id.startswith("QUOTE-PREDEF")) or
+                    any(b_cfg.get("packageName") for b_cfg in branches_data)
+                )
+
                 quote_data = None
-                if quote_id:
+                if quote_id and not is_predefined:
                     try:
                         quote_data = signing.loads(quote_id, max_age=900)
                     except signing.SignatureExpired:
                         raise serializers.ValidationError({"quote_id": ["Registration checkout session expired. Please review your pricing proposal and retry."]})
                     except signing.BadSignature:
                         raise serializers.ValidationError({"quote_id": ["Invalid registration quote signature. Please try again."]})
-
-                # Map branches configurations for PricingEngine
-                branches_data = raw_data.get("branches", [])
-                company_addons = request.data.get("company_addons", {})
-                duration_months = int(request.data.get("duration_months", 1))
 
                 has_online = any(b.get("channel_type") in ["ONLINE_ONLY", "HYBRID"] for b in branches_data)
                 has_onsite = any(b.get("channel_type") in ["ONSITE_ONLY", "HYBRID"] for b in branches_data)
@@ -313,8 +353,15 @@ class CompanyRegistrationView(APIView):
                     onsite_module_enabled=has_onsite
                 )
 
-                # Validate signed quote matches recalculated total to prevent client-side tampering
-                if quote_id and quote_data:
+                is_predefined = bool(
+                    raw_data.get("is_predefined_package") or
+                    request.data.get("is_predefined_package") or
+                    raw_data.get("plan_selection_mode") == "predefined" or
+                    any(b_cfg.get("packageName") for b_cfg in branches_data)
+                )
+
+                # Validate signed quote matches recalculated total to prevent client-side tampering (custom builder only)
+                if quote_id and quote_data and not is_predefined:
                     signed_total = quote_data.get("grand_total")
                     recalc_total = float(quote_res["grand_total"])
                     if abs(signed_total - recalc_total) > 0.01:
@@ -337,6 +384,33 @@ class CompanyRegistrationView(APIView):
                 line_items = []
                 itemized = quote_res["itemized"]
 
+                if is_predefined:
+                    # Calculate package-based pricing
+                    package_subtotal = Decimal("0.00")
+                    for b_cfg in branches_data:
+                        b_pkg_name = b_cfg.get("packageName") or (data["package"].name if data.get("package") else "Standard")
+                        b_pkg_obj = Package.objects.filter(name__iexact=b_pkg_name, is_active=True).first() or data.get("package")
+                        if not b_pkg_obj:
+                            b_pkg_obj = Package.objects.filter(is_active=True).first()
+                        b_name = b_cfg.get("name") or b_cfg.get("branchName") or "Branch"
+                        if duration_months >= 12:
+                            b_price = Decimal(str(b_pkg_obj.price_yearly))
+                        else:
+                            b_price = Decimal(str(b_pkg_obj.price_monthly)) * Decimal(str(duration_months))
+                        package_subtotal += b_price
+                        line_items.append({
+                            "component_key": "predefined_package",
+                            "component_label": f"{b_pkg_obj.name} Package ({b_name})",
+                            "quantity": 1,
+                            "unit_price": float(b_price),
+                            "subtotal": float(b_price)
+                        })
+                    gst_percent = Decimal("18.00")
+                    gst_amount = package_subtotal * gst_percent / Decimal("100.00")
+                    total_amount = package_subtotal + gst_amount
+                else:
+                    total_amount = quote_res["grand_total"]
+
                 for key, pc in active_pcs.items():
                     qty = allocated_qtys.get(key, 0)
                     if key not in allocated_qtys:
@@ -350,28 +424,29 @@ class CompanyRegistrationView(APIView):
                         unit_price_at_purchase=pc.price_per_unit
                     )
 
-                    sub = float(itemized.get(f"{key}_subtotal", 0.0))
-                    if key in ["branches", "online_module", "operator_screens", "services", "paper_roll_screens", "printed_qr"]:
-                        line_items.append({
-                            "component_key": key,
-                            "component_label": pc.label,
-                            "quantity": qty,
-                            "unit_price": float(pc.price_per_unit),
-                            "subtotal": sub
-                        })
-                    else:
-                        qty_addon = company_addons.get(key, 0)
-                        if qty_addon > 0:
-                            sub_addon = float(PricingEngine._calculate_component_cost(pc, qty_addon))
+                    if not is_predefined:
+                        sub = float(itemized.get(f"{key}_subtotal", 0.0))
+                        if key in ["branches", "online_module", "operator_screens", "services", "paper_roll_screens", "printed_qr"]:
                             line_items.append({
                                 "component_key": key,
                                 "component_label": pc.label,
-                                "quantity": qty_addon,
+                                "quantity": qty,
                                 "unit_price": float(pc.price_per_unit),
-                                "subtotal": sub_addon
+                                "subtotal": sub
                             })
+                        else:
+                            qty_addon = company_addons.get(key, 0)
+                            if qty_addon > 0:
+                                sub_addon = float(PricingEngine._calculate_component_cost(pc, qty_addon))
+                                line_items.append({
+                                    "component_key": key,
+                                    "component_label": pc.label,
+                                    "quantity": qty_addon,
+                                    "unit_price": float(pc.price_per_unit),
+                                    "subtotal": sub_addon
+                                })
 
-                if float(itemized.get("delivery_subtotal", 0.0)) > 0:
+                if not is_predefined and float(itemized.get("delivery_subtotal", 0.0)) > 0:
                     line_items.append({
                         "component_key": "delivery_methods",
                         "component_label": "Token Delivery Methods",
@@ -379,8 +454,6 @@ class CompanyRegistrationView(APIView):
                         "unit_price": float(itemized["delivery_subtotal"]),
                         "subtotal": float(itemized["delivery_subtotal"])
                     })
-
-                total_amount = quote_res["grand_total"]
 
                 PlanPurchase.objects.create(
                     company=company,
@@ -442,7 +515,7 @@ class CompanyRegistrationView(APIView):
                 if branches_data:
                     first_branch = None
                     for b_cfg in branches_data:
-                        b_name = b_cfg.get("name", "Main Branch")
+                        b_name = b_cfg.get("name") or b_cfg.get("branchName") or "Main Branch"
                         b_mode = b_cfg.get("mode", "NON_SERVICE_BASED")
                         channel_type = b_cfg.get("channel_type", "ONSITE_ONLY")
                         br = Branch.objects.create(
@@ -459,9 +532,9 @@ class CompanyRegistrationView(APIView):
                             first_branch = br
                         
                         # Set up allocations for this branch
-                        service_qty = int(b_cfg.get("service_qty", 0))
-                        operator_qty = int(b_cfg.get("operator_qty", 0))
-                        kiosk_qty = int(b_cfg.get("kiosk_qty", 0))
+                        service_qty = int(b_cfg.get("service_qty", b_cfg.get("serviceQty", 0)))
+                        operator_qty = int(b_cfg.get("operator_qty", b_cfg.get("operatorQty", 0)))
+                        kiosk_qty = int(b_cfg.get("kiosk_qty", b_cfg.get("kioskQty", 0)))
                         addons = b_cfg.get("addons", {})
                         extra_desks = int(addons.get("operator_screens", 0))
                         extra_kiosks = int(addons.get("paper_roll_screens", 0))
@@ -626,7 +699,9 @@ class CompanyRegistrationView(APIView):
 
 class CompanyDetailSerializer(serializers.ModelSerializer):
     package_name = serializers.CharField(source="package.name", read_only=True)
+    package_details = serializers.SerializerMethodField()
     subscription_status = serializers.SerializerMethodField()
+    subscription_details = serializers.SerializerMethodField()
     branch_count = serializers.SerializerMethodField()
     admin_name = serializers.SerializerMethodField()
     admin_email = serializers.SerializerMethodField()
@@ -637,6 +712,45 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = "__all__"
+
+    def get_package_details(self, obj):
+        pkg = obj.package
+        if not pkg:
+            return None
+        return {
+            "id": pkg.id,
+            "name": pkg.name,
+            "badge": pkg.badge,
+            "description": pkg.description,
+            "max_branches": pkg.max_branches,
+            "max_users": pkg.max_users,
+            "max_services": pkg.max_services,
+            "max_kiosks": pkg.max_kiosks,
+            "max_displays": pkg.max_displays,
+            "max_kot_terminals": pkg.max_kot_terminals,
+            "price_monthly": float(pkg.price_monthly),
+            "price_yearly": float(pkg.price_yearly),
+            "discount_percentage": float(pkg.discount_percentage),
+            "feature_flags": pkg.feature_flags or {},
+            "allocation_scope": getattr(pkg, "allocation_scope", "per_branch"),
+            "is_active": pkg.is_active,
+            "display_order": pkg.display_order,
+        }
+
+    def get_subscription_details(self, obj):
+        sub = obj.subscriptions.first()
+        if not sub:
+            return None
+        return {
+            "id": sub.id,
+            "status": sub.status,
+            "billing_cycle": sub.billing_cycle,
+            "start_date": sub.start_date.isoformat() if sub.start_date else None,
+            "end_date": sub.end_date.isoformat() if sub.end_date else None,
+            "auto_renew": sub.auto_renew,
+            "package_id": sub.package_id,
+            "package_name": sub.package.name if sub.package else None,
+        }
 
     def get_subscription_status(self, obj):
         sub = obj.subscriptions.first()

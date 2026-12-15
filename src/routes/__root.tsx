@@ -53,6 +53,12 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
         <p className="mt-2 text-sm text-muted-foreground">
           Something went wrong on our end. You can try refreshing or head back home.
         </p>
+        {error && (
+          <div className="mt-4 p-3 rounded-lg bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400 text-xs font-mono text-left max-w-lg overflow-auto border border-red-200 dark:border-red-900">
+            <p className="font-bold">{error.name}: {error.message}</p>
+            {error.stack && <pre className="mt-1 whitespace-pre-wrap text-[10px] opacity-80">{error.stack}</pre>}
+          </div>
+        )}
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {

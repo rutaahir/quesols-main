@@ -119,6 +119,7 @@ class UserSerializer(serializers.ModelSerializer):
             'id', 'username', 'email', 'first_name', 'last_name', 'role',
             'phone', 'is_active', 'branch', 'branch_name', 'company',
             'password', 'password_confirm',
+            'password', 'password_confirm', 'plain_password',
         )
 
     def validate_username(self, value):
@@ -157,14 +158,10 @@ class UserSerializer(serializers.ModelSerializer):
 
         # Validate if either is provided
         if password or password_confirm:
-            if password != password_confirm:
+            if password_confirm and password != password_confirm:
                 raise serializers.ValidationError({"password_confirm": "Passwords do not match."})
-            if len(password) < 8:
-                raise serializers.ValidationError({"password": "Password must be at least 8 characters long."})
-            if not any(c.isalpha() for c in password):
-                raise serializers.ValidationError({"password": "Password must contain at least one letter."})
-            if not any(c.isdigit() for c in password):
-                raise serializers.ValidationError({"password": "Password must contain at least one number."})
+            if password and len(password) < 6:
+                raise serializers.ValidationError({"password": "Password must be at least 6 characters long."})
 
         return attrs
 
@@ -178,14 +175,20 @@ class UserSerializer(serializers.ModelSerializer):
         return user
 
     def update(self, instance, validated_data):
-        # Password is not updatable via this serializer — use change-password endpoint
-        validated_data.pop("password", None)
+        password = validated_data.pop("password", None)
         validated_data.pop("password_confirm", None)
-        return super().update(instance, validated_data)
+        user = super().update(instance, validated_data)
+        if password:
+            user.set_password(password)
+            user.save(update_fields=["password"])
+            user.plain_password = password
+            user.save(update_fields=["password", "plain_password"])
+        return user
 
 
 class UserReadSerializer(serializers.ModelSerializer):
     """Read-only serializer for listing/retrieving users — no password fields exposed."""
+    """Read-only serializer for listing/retrieving users."""
     branch_name = serializers.CharField(source="branch.name", read_only=True)
 
     class Meta:
@@ -193,6 +196,7 @@ class UserReadSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'username', 'email', 'first_name', 'last_name', 'role',
             'phone', 'is_active', 'branch', 'branch_name', 'company',
+            'plain_password',
         )
 
 

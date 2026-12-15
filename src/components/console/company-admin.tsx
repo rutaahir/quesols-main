@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { getApiUrl } from "@/lib/api-config";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -41,6 +42,22 @@ import {
   Loader2,
   AtSign,
   Tv,
+  Pencil,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Mail,
+  User,
+  ShieldCheck,
+  AlertTriangle,
+  Sliders,
+  XCircle,
+  Layers,
+  Utensils,
+  Smartphone,
+  Radio,
+  Navigation,
+  Compass,
 } from "lucide-react";
 import { AppointmentCustomerModal } from "@/components/console/appointment-customer-modal";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
@@ -62,7 +79,7 @@ import {
   planOf,
   calculateBranchReadiness,
 } from "@/lib/quesole/store";
-import type { QueueMethod, Branch } from "@/lib/quesole/types";
+import type { QueueMethod, Branch, Staff } from "@/lib/quesole/types";
 import { CountUp, Reveal } from "@/components/quesole/motion";
 import { cn } from "@/lib/utils";
 import { BranchDesksServicesManager } from "@/components/console/branch-desks-services";
@@ -113,6 +130,73 @@ export function CompanyAdminView({ view, companyId, setView, branchId, onManageD
     role: "branch_admin", branchId: branchId || "", deskId: "",
     password: "", passwordConfirm: "", submitting: false,
   });
+
+  // Staff edit state in Team Management tab
+  const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
+  const [editStaffFirstName, setEditStaffFirstName] = useState("");
+  const [editStaffLastName, setEditStaffLastName] = useState("");
+  const [editStaffEmail, setEditStaffEmail] = useState("");
+  const [editStaffPassword, setEditStaffPassword] = useState("");
+  const [showEditStaffPassword, setShowEditStaffPassword] = useState(false);
+  const [editStaffRole, setEditStaffRole] = useState<"branch_admin" | "desk_staff">("desk_staff");
+  const [editStaffBranchId, setEditStaffBranchId] = useState<string>("");
+  const [editStaffDeskId, setEditStaffDeskId] = useState<string | null>(null);
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+
+  const handleOpenEditStaff = (s: Staff) => {
+    const nameParts = (s.name || "").trim().split(" ");
+    const firstName = nameParts[0] || "";
+    const lastName = nameParts.slice(1).join(" ") || "";
+
+    setEditingStaff(s);
+    setEditStaffFirstName(firstName);
+    setEditStaffLastName(lastName);
+    setEditStaffEmail(s.email || "");
+    setEditStaffPassword(s.plainPassword || "admin123");
+    setShowEditStaffPassword(false);
+    setEditStaffRole(s.role === "branch_admin" ? "branch_admin" : "desk_staff");
+    setEditStaffBranchId(s.branchId || "");
+    setEditStaffDeskId(s.deskId || null);
+  };
+
+  const handleSaveStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaff || !editStaffEmail.trim()) return;
+
+    if (editStaffPassword.trim() && editStaffPassword.trim().length < 6) {
+      toast.error("New password must be at least 6 characters long.");
+      return;
+    }
+
+    setIsSavingStaff(true);
+    try {
+      await actions.updateBranchStaff(editingStaff.id, {
+        firstName: editStaffFirstName.trim(),
+        lastName: editStaffLastName.trim(),
+        email: editStaffEmail.trim(),
+        role: editStaffRole,
+        branchId: editStaffBranchId || undefined,
+        password: editStaffPassword.trim() || undefined,
+        deskId: editStaffRole === "desk_staff" ? editStaffDeskId : null,
+      });
+
+      if (editStaffRole === "desk_staff" && editStaffDeskId) {
+        const deskServices = state.deskServices
+          .filter((ds) => ds.deskId === editStaffDeskId)
+          .map((ds) => ds.serviceId);
+        await actions.updateUserServices(editingStaff.id, deskServices);
+      } else {
+        await actions.updateUserServices(editingStaff.id, []);
+      }
+
+      toast.success(`Team member "${editStaffEmail}" updated successfully!`);
+      setEditingStaff(null);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update team member.");
+    } finally {
+      setIsSavingStaff(false);
+    }
+  };
 
   const [brandingForm, setBrandingForm] = useState(() => ({
     name: company?.name || "",
@@ -472,6 +556,19 @@ export function CompanyAdminView({ view, companyId, setView, branchId, onManageD
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenEditStaff(s);
+                          }}
+                          className="h-8 px-2.5 text-xs font-semibold rounded-lg hover:border-brand hover:text-brand flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                        >
+                          <Pencil className="h-3.5 w-3.5 text-brand" /> Edit
+                        </Button>
                         <button
                           onClick={async () => {
                             try {
@@ -500,6 +597,335 @@ export function CompanyAdminView({ view, companyId, setView, branchId, onManageD
             </tbody>
           </table>
         </div>
+
+        {/* Modal: Edit Team Member */}
+        {editingStaff && typeof document !== "undefined" && createPortal(
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
+            <div className="relative w-full max-w-lg max-h-[min(92vh,740px)] flex flex-col rounded-3xl border border-border/80 bg-background shadow-2xl shadow-brand/10 backdrop-blur-2xl overflow-hidden my-auto animate-in zoom-in-95 duration-200">
+              {/* Header */}
+              <div className="flex items-start justify-between border-b border-border/50 px-6 py-5 shrink-0 bg-muted/20">
+                <div className="flex items-center gap-3.5">
+                  <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-brand/15 to-brand/5 text-brand border border-brand/20 flex items-center justify-center shrink-0 shadow-xs">
+                    <Pencil className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold tracking-tight text-foreground">Edit Team Member</h3>
+                    <p className="text-xs text-muted-foreground font-normal mt-0.5">
+                      Update profile details, permissions, branch, and counter desk
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  type="button"
+                  onClick={() => setEditingStaff(null)} 
+                  className="h-8 w-8 rounded-full bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveStaff} className="flex flex-col flex-1 overflow-hidden">
+                <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 custom-scrollbar">
+                  {/* Name Fields */}
+                  <div className="grid grid-cols-2 gap-3.5">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                        <User className="h-3.5 w-3.5 text-brand" /> First Name
+                      </Label>
+                      <Input
+                        value={editStaffFirstName}
+                        onChange={(e) => setEditStaffFirstName(e.target.value)}
+                        placeholder="e.g. Ramesh"
+                        className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                        <User className="h-3.5 w-3.5 text-brand" /> Last Name
+                      </Label>
+                      <Input
+                        value={editStaffLastName}
+                        onChange={(e) => setEditStaffLastName(e.target.value)}
+                        placeholder="e.g. Patel"
+                        className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Email */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                      <Mail className="h-3.5 w-3.5 text-brand" /> Login Email <span className="text-destructive">*</span>
+                    </Label>
+                    <Input
+                      type="email"
+                      value={editStaffEmail}
+                      onChange={(e) => setEditStaffEmail(e.target.value)}
+                      placeholder="e.g. ramesh@company.com"
+                      required
+                      className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-medium"
+                    />
+                    <p className="text-[11px] text-muted-foreground">Used as the primary username for console login.</p>
+                  </div>
+
+                  {/* Password / Credentials */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                        <KeyRound className="h-3.5 w-3.5 text-brand" /> Password / Login Credentials
+                      </Label>
+                      <span className="text-[11px] text-muted-foreground font-normal">Auto-filled • Click eye to view</span>
+                    </div>
+                    <div className="relative">
+                      <Input
+                        type={showEditStaffPassword ? "text" : "password"}
+                        value={editStaffPassword}
+                        onChange={(e) => setEditStaffPassword(e.target.value)}
+                        placeholder="Password"
+                        className="h-10 text-xs rounded-xl bg-muted/40 hover:bg-muted/60 focus:bg-background border-border/70 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all font-mono pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEditStaffPassword(!showEditStaffPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors p-1"
+                        title={showEditStaffPassword ? "Hide password" : "Show password"}
+                      >
+                        {showEditStaffPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">Auto-filled with employee's current password. Modify to change credentials.</p>
+                  </div>
+
+                  {/* Branch Assignment */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                      <Building2 className="h-3.5 w-3.5 text-brand" /> Assigned Branch
+                    </Label>
+                    <select
+                      value={editStaffBranchId}
+                      onChange={(e) => {
+                        setEditStaffBranchId(e.target.value);
+                        setEditStaffDeskId(null);
+                      }}
+                      className="w-full h-10 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/60 focus:bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-brand/20 font-medium transition-all"
+                    >
+                      <option value="">Select Branch</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>{b.name} ({b.city})</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Role Selection */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-semibold text-foreground/90">
+                        Role & Permissions <span className="text-destructive">*</span>
+                      </Label>
+                      <span className="text-[11px] text-muted-foreground font-medium">Select access level</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setEditStaffRole("desk_staff")}
+                        className={cn(
+                          "group relative rounded-2xl border p-4 text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer",
+                          editStaffRole === "desk_staff" 
+                            ? "border-brand bg-gradient-to-b from-brand/12 to-brand/5 ring-2 ring-brand/20 shadow-sm" 
+                            : "border-border/70 bg-card hover:border-brand/40 hover:bg-muted/30"
+                        )}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <div className={cn(
+                            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                            editStaffRole === "desk_staff" ? "bg-brand text-white shadow-xs" : "bg-muted text-muted-foreground group-hover:text-foreground"
+                          )}>
+                            <Monitor className="h-4 w-4" />
+                          </div>
+                          <div className={cn(
+                            "h-5 w-5 rounded-full flex items-center justify-center transition-all",
+                            editStaffRole === "desk_staff" 
+                              ? "bg-brand text-white shadow-xs" 
+                              : "border-2 border-border/70 bg-transparent"
+                          )}>
+                            {editStaffRole === "desk_staff" && <Check className="h-3 w-3 stroke-[3]" />}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-bold text-xs text-foreground">Desk Operator</div>
+                          <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                            Processes tickets & operates counter desk
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditStaffRole("branch_admin")}
+                        className={cn(
+                          "group relative rounded-2xl border p-4 text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer",
+                          editStaffRole === "branch_admin" 
+                            ? "border-indigo-500 bg-gradient-to-b from-indigo-500/12 to-indigo-500/5 ring-2 ring-indigo-500/20 shadow-sm" 
+                            : "border-border/70 bg-card hover:border-indigo-500/40 hover:bg-muted/30"
+                        )}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <div className={cn(
+                            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                            editStaffRole === "branch_admin" ? "bg-indigo-600 text-white shadow-xs" : "bg-muted text-muted-foreground group-hover:text-foreground"
+                          )}>
+                            <ShieldCheck className="h-4 w-4" />
+                          </div>
+                          <div className={cn(
+                            "h-5 w-5 rounded-full flex items-center justify-center transition-all",
+                            editStaffRole === "branch_admin" 
+                              ? "bg-indigo-600 text-white shadow-xs" 
+                              : "border-2 border-border/70 bg-transparent"
+                          )}>
+                            {editStaffRole === "branch_admin" && <Check className="h-3 w-3 stroke-[3]" />}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-bold text-xs text-foreground">Branch Admin</div>
+                          <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                            Full branch configuration, desks, staff & reports
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Assigned Counter Desk (Desk Operator role only) */}
+                  {editStaffRole === "desk_staff" && editStaffBranchId && (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs font-semibold text-foreground/90 flex items-center gap-1.5">
+                          <Monitor className="h-3.5 w-3.5 text-brand" /> Assigned Counter Desk
+                        </Label>
+                        <span className="text-[10px] text-brand font-semibold bg-brand/10 px-2.5 py-0.5 rounded-full border border-brand/20 flex items-center gap-1">
+                          <Sparkles className="h-2.5 w-2.5" /> Services auto-linked
+                        </span>
+                      </div>
+                      
+                      <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar rounded-2xl border border-border/70 bg-muted/20 p-2.5">
+                        {/* Option: Unassigned */}
+                        <button
+                          type="button"
+                          onClick={() => setEditStaffDeskId(null)}
+                          className={cn(
+                            "w-full flex items-center justify-between rounded-xl border p-3 text-left text-xs transition-all cursor-pointer",
+                            editStaffDeskId === null 
+                              ? "border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-300 ring-2 ring-amber-500/20 font-semibold" 
+                              : "border-border/60 bg-background/90 text-muted-foreground hover:border-border hover:text-foreground"
+                          )}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <div className={cn(
+                              "h-7 w-7 rounded-lg flex items-center justify-center shrink-0",
+                              editStaffDeskId === null ? "bg-amber-500/20 text-amber-600" : "bg-muted text-muted-foreground"
+                            )}>
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                            </div>
+                            <div>
+                              <div className="font-bold text-xs">Unassigned (Standby / Roaming)</div>
+                              <div className="text-[10px] text-muted-foreground font-normal">No permanent desk assigned</div>
+                            </div>
+                          </div>
+                          <div className={cn(
+                            "h-5 w-5 rounded-full flex items-center justify-center shrink-0 ml-2",
+                            editStaffDeskId === null ? "bg-amber-500 text-white" : "border-2 border-border/70"
+                          )}>
+                            {editStaffDeskId === null && <Check className="h-3 w-3 stroke-[3]" />}
+                          </div>
+                        </button>
+
+                        {/* Desk items for selected branch */}
+                        {state.desks
+                          .filter((d) => String(d.branchId) === String(editStaffBranchId))
+                          .map((d) => {
+                            const isSelected = editStaffDeskId === d.id;
+                            const otherAssignedCount = state.staff.filter((st) => String(st.deskId) === String(d.id) && st.id !== editingStaff.id).length;
+
+                            return (
+                              <button
+                                type="button"
+                                key={d.id}
+                                onClick={() => setEditStaffDeskId(d.id)}
+                                className={cn(
+                                  "w-full flex items-center justify-between rounded-xl border p-3 text-left text-xs transition-all cursor-pointer",
+                                  isSelected 
+                                    ? "border-brand bg-brand/10 ring-2 ring-brand/20 shadow-xs" 
+                                    : "border-border/60 bg-background/90 hover:border-brand/40 hover:bg-muted/40"
+                                )}
+                              >
+                                <div className="space-y-1 flex-1 pr-2">
+                                  <div className="flex items-center gap-2">
+                                    <Monitor className={cn("h-4 w-4 shrink-0", isSelected ? "text-brand" : "text-muted-foreground")} />
+                                    <span className="font-bold text-xs text-foreground">{d.label}</span>
+                                    {otherAssignedCount > 0 ? (
+                                      <span className="text-[10px] text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 dark:text-indigo-400 font-medium px-2 py-0.5 rounded-md border border-indigo-100 dark:border-indigo-800">
+                                        {otherAssignedCount} other staff
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400 font-medium px-2 py-0.5 rounded-md border border-emerald-100 dark:border-emerald-800">
+                                        Available
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className={cn(
+                                  "h-5 w-5 rounded-full flex items-center justify-center shrink-0 ml-2 transition-all",
+                                  isSelected ? "bg-brand text-white shadow-xs" : "border-2 border-border/70"
+                                )}>
+                                  {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                                </div>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer */}
+                <div className="flex items-center justify-between px-6 py-4 border-t border-border/50 bg-muted/20 shrink-0">
+                  <span className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-brand" /> Instant sync
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <Button 
+                      type="button" 
+                      variant="outline" 
+                      size="sm"
+                      onClick={() => setEditingStaff(null)}
+                      className="h-9 px-4 text-xs font-semibold rounded-xl hover:bg-muted"
+                    >
+                      Cancel
+                    </Button>
+                    <Button 
+                      type="submit" 
+                      variant="brand" 
+                      size="sm"
+                      disabled={isSavingStaff || !editStaffEmail.trim()}
+                      className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-1.5"
+                    >
+                      {isSavingStaff ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...
+                        </>
+                      ) : (
+                        <>
+                          <Check className="h-3.5 w-3.5" /> Save Changes
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
       </div>
     );
   }
@@ -827,10 +1253,15 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
   const company = state.companies.find((c) => String(c.id) === String(companyId));
   const companySlug = propCompanySlug || company?.slug || "";
   const branches = branchesOf(state, companyId);
-  const plan = planOf(company?.plan ?? "starter");
+  const plan = planOf(company?.plan ?? "starter", state.packages);
+  const companyPkg = state.packages.find(
+    (p) => String(p.id) === String(company?.packageId) ||
+           p.name.toLowerCase() === String(company?.packageName || company?.plan || "").toLowerCase()
+  ) || company?.packageDetails;
   const companyAllocations = state.companyAllocations.filter((a) => String(a.companyId) === String(companyId));
   const branchAlloc = companyAllocations.find(a => a.component_key === "branches");
-  const purchasedBranchLimit = branchAlloc ? branchAlloc.purchased_qty : (plan?.branches || 1);
+  const baseBranchLimit = companyPkg?.max_branches || (plan as any)?.maxBranches || plan?.branches || 1;
+  const purchasedBranchLimit = Math.max(baseBranchLimit, branchAlloc ? branchAlloc.purchased_qty : 0);
   const limitReached = branches.length >= purchasedBranchLimit;
 
   // Auto-polling (every 10 seconds, respects simulating state)
@@ -860,12 +1291,16 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
 
   // Modals state
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addTab, setAddTab] = useState<"general" | "operations" | "location">("general");
   const [addForm, setAddForm] = useState({
     name: "",
     city: "",
     address: "",
     openHours: "09:00 – 18:00",
     initialMethod: 1 as QueueMethod,
+    mode: "SERVICE_BASED" as "SERVICE_BASED" | "NON_SERVICE_BASED",
+    channel_type: "HYBRID" as "ONSITE_ONLY" | "ONLINE_ONLY" | "HYBRID",
+    status: "active" as "active" | "inactive",
     geoLat: undefined as number | undefined,
     geoLng: undefined as number | undefined,
     geofenceRadiusMeters: 200,
@@ -876,11 +1311,15 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
   const [isSubmittingAdd, setIsSubmittingAdd] = useState(false);
 
   const [editBranch, setEditBranch] = useState<Branch | null>(null);
+  const [editTab, setEditTab] = useState<"general" | "operations" | "location">("general");
   const [editForm, setEditForm] = useState({
     name: "",
     city: "",
     address: "",
     openHours: "",
+    mode: "SERVICE_BASED" as "SERVICE_BASED" | "NON_SERVICE_BASED",
+    channel_type: "HYBRID" as "ONSITE_ONLY" | "ONLINE_ONLY" | "HYBRID",
+    status: "active" as "active" | "inactive",
     geoLat: undefined as number | undefined,
     geoLng: undefined as number | undefined,
     geofenceRadiusMeters: 200,
@@ -1128,11 +1567,15 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
                               onClick={() => {
                                 setKebabOpenId(null);
                                 setEditBranch(b);
+                                setEditTab("general");
                                 setEditForm({
                                   name: b.name,
                                   city: b.city,
                                   address: b.address,
                                   openHours: b.openHours || "09:00 – 18:00",
+                                  mode: b.mode || "SERVICE_BASED",
+                                  channel_type: b.channel_type || "HYBRID",
+                                  status: b.status || "active",
                                   geoLat: b.geoLat,
                                   geoLng: b.geoLng,
                                   geofenceRadiusMeters: b.geofenceRadiusMeters ?? 200,
@@ -1306,28 +1749,93 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
       {/* --- MODALS --- */}
 
       {/* 1. ADD BRANCH MODAL */}
-      {addModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="panel w-full max-w-lg p-6 shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-border/60 pb-4">
-              <h3 className="font-display text-lg font-bold">Add New Branch</h3>
-              <button onClick={() => setAddModalOpen(false)} className="rounded-lg p-1 text-muted-foreground hover:text-foreground">
-                <X className="h-5 w-5" />
+      {addModalOpen && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
+          <div className="relative w-full max-w-2xl max-h-[min(92vh,780px)] flex flex-col rounded-3xl border border-border/80 bg-background shadow-2xl shadow-brand/10 backdrop-blur-2xl overflow-hidden my-auto animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="flex items-start justify-between border-b border-border/50 px-6 py-5 shrink-0 bg-muted/20">
+              <div className="flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-brand/20 via-brand/10 to-transparent text-brand border border-brand/25 flex items-center justify-center shrink-0 shadow-xs">
+                  <Building2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold tracking-tight text-foreground">Add New Branch</h3>
+                    <span className="inline-flex items-center rounded-full bg-brand/10 border border-brand/20 px-2 py-0.5 text-[10px] font-bold text-brand">
+                      Location #{branches.length + 1}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground font-normal mt-0.5">
+                    Configure operational capacity, queuing mode, schedule, and presence geofence
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                className="h-8 w-8 rounded-full bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
 
+            {/* Segmented Tabs Bar */}
+            <div className="px-6 pt-4 pb-2 bg-muted/10 border-b border-border/40 shrink-0">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-muted/50 rounded-2xl border border-border/60">
+                <button
+                  type="button"
+                  onClick={() => setAddTab("general")}
+                  className={cn(
+                    "flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-all",
+                    addTab === "general"
+                      ? "bg-background text-foreground shadow-xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+                  )}
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>General Profile</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddTab("operations")}
+                  className={cn(
+                    "flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-all",
+                    addTab === "operations"
+                      ? "bg-background text-foreground shadow-xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+                  )}
+                >
+                  <Sliders className="h-3.5 w-3.5" />
+                  <span>Queue & Hours</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddTab("location")}
+                  className={cn(
+                    "flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-all",
+                    addTab === "location"
+                      ? "bg-background text-foreground shadow-xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+                  )}
+                >
+                  <Navigation className="h-3.5 w-3.5" />
+                  <span>GPS & Geofence</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Form & Tab Content */}
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                // Client-side duplicate check
                 const isDup = branches.some((b) => b.name.trim().toLowerCase() === addForm.name.trim().toLowerCase());
                 if (isDup) {
                   setAddError(`A branch named "${addForm.name.trim()}" already exists in your company.`);
+                  setAddTab("general");
                   return;
                 }
                 setAddError(null);
                 setIsSubmittingAdd(true);
-
                 try {
                   await actions.addBranch({
                     companyId,
@@ -1335,6 +1843,9 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
                     city: addForm.city.trim(),
                     address: addForm.address.trim() || `${addForm.city}, India`,
                     method: addForm.initialMethod,
+                    mode: addForm.mode,
+                    channel_type: addForm.channel_type,
+                    status: addForm.status,
                     openHours: addForm.openHours || "09:00 – 18:00",
                     geoLat: addForm.geoLat,
                     geoLng: addForm.geoLng,
@@ -1349,194 +1860,393 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
                   setIsSubmittingAdd(false);
                 }
               }}
-              className="mt-4 grid gap-4"
+              className="flex-1 flex flex-col min-h-0"
             >
-              {addError && (
-                <div className="flex items-center gap-2 rounded-xl bg-destructive/10 border border-destructive/20 p-3 text-xs text-destructive">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{addError}</span>
-                </div>
-              )}
-
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Branch Name *
-                </label>
-                <Input
-                  value={addForm.name}
-                  onChange={(e) => {
-                    setAddForm((f) => ({ ...f, name: e.target.value }));
-                    if (addError) setAddError(null);
-                  }}
-                  placeholder="e.g. Surat Central Branch"
-                  className="h-10 rounded-xl"
-                  required
-                />
-              </div>
-
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  City *
-                </label>
-                <Input
-                  value={addForm.city}
-                  onChange={(e) => setAddForm((f) => ({ ...f, city: e.target.value }))}
-                  placeholder="e.g. Surat"
-                  className="h-10 rounded-xl"
-                  required
-                />
-              </div>
-
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Full Address
-                </label>
-                <Input
-                  value={addForm.address}
-                  onChange={(e) => setAddForm((f) => ({ ...f, address: e.target.value }))}
-                  placeholder="e.g. Ring Road, Opposite City Center, Surat"
-                  className="h-10 rounded-xl"
-                />
-              </div>
-
-              {/* Location & Geofencing Section */}
-              <div className="rounded-xl border border-border/80 bg-accent/20 p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-brand" /> Branch Location & Geofence
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!navigator.geolocation) {
-                        toast.error("Geolocation is not supported by your browser.");
-                        return;
-                      }
-                      toast.loading("Detecting current location...");
-                      navigator.geolocation.getCurrentPosition(
-                        (pos) => {
-                          toast.dismiss();
-                          const lat = Number(pos.coords.latitude.toFixed(6));
-                          const lng = Number(pos.coords.longitude.toFixed(6));
-                          setAddForm((f) => ({ ...f, geoLat: lat, geoLng: lng }));
-                          toast.success(`Coordinates set to ${lat}, ${lng}`);
-                        },
-                        (err) => {
-                          toast.dismiss();
-                          if (err.message && err.message.toLowerCase().includes("secure origin")) {
-                            toast.error("Geolocation requires HTTPS. Please enter coordinates manually.");
-                          } else {
-                            toast.error(err.message || "Failed to retrieve location.");
-                          }
-                        },
-                        { enableHighAccuracy: true }
-                      );
-                    }}
-                    className="text-[11px] font-semibold text-brand hover:underline flex items-center gap-1"
-                  >
-                    🎯 Use my current location
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Latitude</label>
-                    <Input
-                      type="number"
-                      step="any"
-                      value={addForm.geoLat ?? ""}
-                      onChange={(e) => setAddForm((f) => ({ ...f, geoLat: e.target.value ? parseFloat(e.target.value) : undefined }))}
-                      placeholder="21.1702"
-                      className="h-9 rounded-lg text-xs"
-                      required={addForm.initialMethod !== 4}
-                    />
+              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 custom-scrollbar">
+                {addError && (
+                  <div className="flex items-center gap-2 rounded-2xl bg-destructive/10 border border-destructive/20 p-3.5 text-xs text-destructive animate-in fade-in">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span className="font-medium">{addError}</span>
                   </div>
-                  <div>
-                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Longitude</label>
-                    <Input
-                      type="number"
-                      step="any"
-                      value={addForm.geoLng ?? ""}
-                      onChange={(e) => setAddForm((f) => ({ ...f, geoLng: e.target.value ? parseFloat(e.target.value) : undefined }))}
-                      placeholder="72.8311"
-                      className="h-9 rounded-lg text-xs"
-                      required={addForm.initialMethod !== 4}
-                    />
+                )}
+
+                {/* TAB 1: GENERAL PROFILE */}
+                {addTab === "general" && (
+                  <div className="space-y-4 animate-in fade-in duration-150">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <Building2 className="h-3.5 w-3.5 text-brand" /> Branch Name <span className="text-destructive">*</span>
+                        </span>
+                        {addForm.name && (
+                          <span className="text-[10px] font-mono text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md">
+                            /{companySlug || company?.slug || "company"}/{addForm.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}
+                          </span>
+                        )}
+                      </label>
+                      <Input
+                        value={addForm.name}
+                        onChange={(e) => {
+                          setAddForm((f) => ({ ...f, name: e.target.value }));
+                          if (addError) setAddError(null);
+                        }}
+                        placeholder="e.g. Ahmedabad Central Branch"
+                        className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand transition-all font-medium"
+                        required
+                        autoFocus
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 text-brand" /> City <span className="text-destructive">*</span>
+                        </label>
+                        <Input
+                          value={addForm.city}
+                          onChange={(e) => setAddForm((f) => ({ ...f, city: e.target.value }))}
+                          placeholder="e.g. Ahmedabad"
+                          className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand transition-all font-medium"
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <Compass className="h-3.5 w-3.5 text-brand" /> Timezone
+                        </label>
+                        <Input
+                          value="Asia/Kolkata (IST +5:30)"
+                          disabled
+                          className="h-10 text-xs rounded-xl bg-muted/60 text-muted-foreground cursor-not-allowed border-border/50"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 text-brand" /> Physical Street Address
+                      </label>
+                      <Input
+                        value={addForm.address}
+                        onChange={(e) => setAddForm((f) => ({ ...f, address: e.target.value }))}
+                        placeholder="e.g. 3rd Floor, Titanium City Center, 100 Ft Anand Nagar Road"
+                        className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand transition-all font-medium"
+                      />
+                    </div>
+
+                    {/* Operational Status Card */}
+                    <div className="rounded-2xl border border-border/70 bg-muted/20 p-4 flex items-center justify-between">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className={cn(
+                            "h-2 w-2 rounded-full",
+                            addForm.status === "active" ? "bg-emerald-500 animate-pulse" : "bg-amber-500"
+                          )} />
+                          <span className="text-xs font-bold text-foreground">
+                            {addForm.status === "active" ? "Active Branch" : "Inactive (Maintenance)"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {addForm.status === "active" 
+                            ? "Branch accepts customers, issues tokens, and operates live terminals."
+                            : "Temporarily pause customer check-ins and hide from public booking portals."}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={addForm.status === "active"}
+                        onCheckedChange={(checked) => setAddForm((f) => ({ ...f, status: checked ? "active" : "inactive" }))}
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
 
-                <div className="flex items-center justify-between border-t border-border/40 pt-2 text-xs">
-                  <div>
-                    <span className="font-semibold">Geofence Radius:</span>
-                    <p className="text-[10px] text-muted-foreground">Customers scanning QR code must be within this distance.</p>
+                {/* TAB 2: QUEUE & HOURS */}
+                {addTab === "operations" && (
+                  <div className="space-y-5 animate-in fade-in duration-150">
+                    {/* Queue Architecture Selection */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <Layers className="h-3.5 w-3.5 text-brand" /> Queue Routing Architecture
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div
+                          onClick={() => setAddForm((f) => ({ ...f, mode: "SERVICE_BASED" }))}
+                          className={cn(
+                            "p-3.5 rounded-2xl border cursor-pointer transition-all relative flex flex-col justify-between",
+                            addForm.mode === "SERVICE_BASED"
+                              ? "bg-brand/10 border-brand shadow-xs text-foreground"
+                              : "bg-muted/20 border-border/70 hover:bg-muted/40 text-muted-foreground"
+                          )}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                                <Layers className="h-3.5 w-3.5 text-brand" /> Service-Based Routing
+                              </span>
+                              {addForm.mode === "SERVICE_BASED" && (
+                                <CheckCircle2 className="h-4 w-4 text-brand" />
+                              )}
+                            </div>
+                            <p className="text-[11px] leading-relaxed">
+                              Multi-category queues (OPD, Billing, Consultation, Inquiries) mapped to specific counter desks.
+                            </p>
+                          </div>
+                          <span className="mt-2 inline-flex items-center text-[10px] font-semibold text-brand">
+                            Recommended for Clinics & Banks
+                          </span>
+                        </div>
+
+                        <div
+                          onClick={() => setAddForm((f) => ({ ...f, mode: "NON_SERVICE_BASED" }))}
+                          className={cn(
+                            "p-3.5 rounded-2xl border cursor-pointer transition-all relative flex flex-col justify-between",
+                            addForm.mode === "NON_SERVICE_BASED"
+                              ? "bg-brand/10 border-brand shadow-xs text-foreground"
+                              : "bg-muted/20 border-border/70 hover:bg-muted/40 text-muted-foreground"
+                          )}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                                <Monitor className="h-3.5 w-3.5 text-indigo-500" /> Single Linear Queue
+                              </span>
+                              {addForm.mode === "NON_SERVICE_BASED" && (
+                                <CheckCircle2 className="h-4 w-4 text-indigo-500" />
+                              )}
+                            </div>
+                            <p className="text-[11px] leading-relaxed">
+                              One central FIFO token stream served sequentially by the next available counter desk.
+                            </p>
+                          </div>
+                          <span className="mt-2 inline-flex items-center text-[10px] font-semibold text-indigo-500">
+                            Fast Retail & Takeaway
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Channel Configuration */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <Radio className="h-3.5 w-3.5 text-brand" /> Channel Coverage
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { id: "HYBRID", label: "Hybrid (All)", desc: "Kiosks + Online Bookings" },
+                          { id: "ONSITE_ONLY", label: "Onsite Only", desc: "Physical Kiosk & QR" },
+                          { id: "ONLINE_ONLY", label: "Online Only", desc: "Appointments Only" },
+                        ].map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => setAddForm((f) => ({ ...f, channel_type: ch.id as any }))}
+                            className={cn(
+                              "p-2.5 rounded-xl border text-left transition-all",
+                              addForm.channel_type === ch.id
+                                ? "bg-brand/10 border-brand text-foreground shadow-2xs font-bold"
+                                : "bg-muted/20 border-border/60 hover:bg-muted/40 text-muted-foreground"
+                            )}
+                          >
+                            <div className="text-xs font-bold">{ch.label}</div>
+                            <div className="text-[10px] opacity-80 mt-0.5">{ch.desc}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Operating Hours & Presets */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5 text-brand" /> Operating Hours Schedule
+                        </label>
+                        <span className="text-[10px] text-muted-foreground">Quick Presets:</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          "09:00 – 18:00 (Standard)",
+                          "08:00 – 20:00 (Extended)",
+                          "10:00 – 22:00 (Retail/Mall)",
+                          "24/7 (Always Open)",
+                        ].map((preset) => {
+                          const cleanHours = preset.split(" (")[0];
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setAddForm((f) => ({ ...f, openHours: cleanHours }))}
+                              className={cn(
+                                "text-[11px] px-2.5 py-1 rounded-lg border transition-all font-medium",
+                                addForm.openHours === cleanHours
+                                  ? "bg-brand/15 border-brand/50 text-brand font-bold"
+                                  : "bg-muted/30 border-border/60 hover:bg-muted text-muted-foreground"
+                              )}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <Input
+                        value={addForm.openHours}
+                        onChange={(e) => setAddForm((f) => ({ ...f, openHours: e.target.value }))}
+                        placeholder="09:00 – 18:00"
+                        className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand font-mono font-medium"
+                      />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <Input
-                      type="number"
-                      min={50}
-                      max={5000}
-                      value={addForm.geofenceRadiusMeters}
-                      onChange={(e) => setAddForm((f) => ({ ...f, geofenceRadiusMeters: parseInt(e.target.value) || 200 }))}
-                      className="h-8 w-20 rounded-lg text-xs text-center font-bold"
-                    />
-                    <span className="text-[11px] font-medium text-muted-foreground">meters</span>
-                  </div>
-                </div>
+                )}
 
-                <div className="flex items-center justify-between pt-1">
-                  <div className="space-y-0.5">
-                    <span className="text-xs font-semibold">Enable Geofence Gate</span>
-                    <p className="text-[10px] text-muted-foreground">Enforces physical presence check for QR queue joins.</p>
-                  </div>
-                  <Switch
-                    checked={addForm.geofenceEnabled}
-                    onCheckedChange={(v) => setAddForm((f) => ({ ...f, geofenceEnabled: v }))}
-                  />
-                </div>
-              </div>
+                {/* TAB 3: GPS & GEOFENCE */}
+                {addTab === "location" && (
+                  <div className="space-y-5 animate-in fade-in duration-150">
+                    {/* Geolocation Card */}
+                    <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                            <Navigation className="h-3.5 w-3.5 text-brand" /> GPS Coordinates
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Used for customer distance calculation and geofence check-ins.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!navigator.geolocation) {
+                              toast.error("Geolocation is not supported by your browser.");
+                              return;
+                            }
+                            toast.loading("Detecting live coordinates...");
+                            navigator.geolocation.getCurrentPosition(
+                              (pos) => {
+                                toast.dismiss();
+                                const lat = Number(pos.coords.latitude.toFixed(6));
+                                const lng = Number(pos.coords.longitude.toFixed(6));
+                                setAddForm((f) => ({ ...f, geoLat: lat, geoLng: lng }));
+                                toast.success(`GPS coordinates captured: ${lat}, ${lng}`);
+                              },
+                              (err) => {
+                                toast.dismiss();
+                                toast.error(err.message || "Failed to retrieve location.");
+                              },
+                              { enableHighAccuracy: true }
+                            );
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-brand/10 hover:bg-brand/20 text-brand border border-brand/25 text-xs font-bold transition-all flex items-center gap-1.5 shrink-0"
+                        >
+                          <Navigation className="h-3 w-3" /> Detect My GPS
+                        </button>
+                      </div>
 
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Latitude</label>
+                          <Input
+                            type="number"
+                            step="any"
+                            value={addForm.geoLat ?? ""}
+                            onChange={(e) => setAddForm((f) => ({ ...f, geoLat: e.target.value ? parseFloat(e.target.value) : undefined }))}
+                            placeholder="21.170240"
+                            className="h-9 rounded-xl text-xs font-mono bg-background"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Longitude</label>
+                          <Input
+                            type="number"
+                            step="any"
+                            value={addForm.geoLng ?? ""}
+                            onChange={(e) => setAddForm((f) => ({ ...f, geoLng: e.target.value ? parseFloat(e.target.value) : undefined }))}
+                            placeholder="72.831060"
+                            className="h-9 rounded-xl text-xs font-mono bg-background"
+                          />
+                        </div>
+                      </div>
+                    </div>
 
-              <div className="border-t border-border/40 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setAddForm((f) => ({ ...f, showAdvanced: !f.showAdvanced }))}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-brand hover:underline"
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  {addForm.showAdvanced ? "Hide Operating Hours" : "Set Operating Hours"}
-                  {addForm.showAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                </button>
+                    {/* Geofence Gate Card */}
+                    <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                            <Radio className="h-3.5 w-3.5 text-brand" /> Geofence Presence Gate
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Enforces physical presence check: only customers within range can scan QR and join queue.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={addForm.geofenceEnabled}
+                          onCheckedChange={(checked) => setAddForm((f) => ({ ...f, geofenceEnabled: checked }))}
+                        />
+                      </div>
 
-                {addForm.showAdvanced && (
-                  <div className="mt-3 grid gap-1.5">
-                    <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Operating Hours (e.g. 09:00 – 18:00)
-                    </label>
-                    <Input
-                      value={addForm.openHours}
-                      onChange={(e) => setAddForm((f) => ({ ...f, openHours: e.target.value }))}
-                      placeholder="09:00 – 18:00"
-                      className="h-10 rounded-xl"
-                    />
+                      <div className="pt-2 border-t border-border/40 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-foreground">Allowed Distance Radius:</span>
+                          <span className="text-xs font-bold text-brand">{addForm.geofenceRadiusMeters} meters</span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[50, 100, 200, 500].map((radius) => (
+                            <button
+                              key={radius}
+                              type="button"
+                              onClick={() => setAddForm((f) => ({ ...f, geofenceRadiusMeters: radius }))}
+                              className={cn(
+                                "py-1.5 text-xs rounded-lg border font-semibold transition-all",
+                                addForm.geofenceRadiusMeters === radius
+                                  ? "bg-brand/15 border-brand/50 text-brand font-bold"
+                                  : "bg-muted/30 border-border/60 hover:bg-muted text-muted-foreground"
+                              )}
+                            >
+                              {radius}m
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="mt-4 flex justify-end gap-3 border-t border-border/60 pt-4">
-                <Button type="button" variant="outline" onClick={() => setAddModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="brand"
-                  disabled={isSubmittingAdd || !addForm.name.trim() || !addForm.city.trim()}
-                >
-                  {isSubmittingAdd ? "Creating..." : "Create Branch"}
-                </Button>
+              {/* Footer */}
+              <div className="flex items-center justify-between border-t border-border/50 px-6 py-4 bg-muted/20 shrink-0">
+                <span className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-brand" /> Changes instantly sync to live kiosks & displays
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setAddModalOpen(false)}
+                    className="h-9 px-4 text-xs font-semibold rounded-xl"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="brand"
+                    disabled={isSubmittingAdd || !addForm.name.trim() || !addForm.city.trim()}
+                    className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-1.5"
+                  >
+                    {isSubmittingAdd ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Creating Branch...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Create Branch
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 2. UPGRADE REQUEST MODAL */}
@@ -1594,16 +2304,86 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
       )}
 
       {/* 3. EDIT BRANCH MODAL */}
-      {editBranch && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="panel w-full max-w-lg p-6 shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-border/60 pb-4">
-              <h3 className="font-display text-lg font-bold">Edit Branch: {editBranch.name}</h3>
-              <button onClick={() => setEditBranch(null)} className="rounded-lg p-1 text-muted-foreground hover:text-foreground">
-                <X className="h-5 w-5" />
+      {editBranch && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
+          <div className="relative w-full max-w-2xl max-h-[min(92vh,780px)] flex flex-col rounded-3xl border border-border/80 bg-background shadow-2xl shadow-brand/10 backdrop-blur-2xl overflow-hidden my-auto animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="flex items-start justify-between border-b border-border/50 px-6 py-5 shrink-0 bg-muted/20">
+              <div className="flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-brand/20 via-brand/10 to-transparent text-brand border border-brand/25 flex items-center justify-center shrink-0 shadow-xs">
+                  <Building2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold tracking-tight text-foreground">Edit Branch: {editBranch.name}</h3>
+                    <span className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold",
+                      editForm.status === "active" ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" : "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                    )}>
+                      <span className={cn("h-1.5 w-1.5 rounded-full", editForm.status === "active" ? "bg-emerald-500" : "bg-amber-500")} />
+                      {editForm.status === "active" ? "Live & Active" : "Inactive"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground font-normal mt-0.5">
+                    Branch Code: <span className="font-mono font-medium text-foreground">{editBranch.slug || editBranch.id}</span> · City: {editForm.city || "Not set"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditBranch(null)}
+                className="h-8 w-8 rounded-full bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
 
+            {/* Segmented Tabs Bar */}
+            <div className="px-6 pt-4 pb-2 bg-muted/10 border-b border-border/40 shrink-0">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-muted/50 rounded-2xl border border-border/60">
+                <button
+                  type="button"
+                  onClick={() => setEditTab("general")}
+                  className={cn(
+                    "flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-all",
+                    editTab === "general"
+                      ? "bg-background text-foreground shadow-xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+                  )}
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>General Profile</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditTab("operations")}
+                  className={cn(
+                    "flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-all",
+                    editTab === "operations"
+                      ? "bg-background text-foreground shadow-xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+                  )}
+                >
+                  <Sliders className="h-3.5 w-3.5" />
+                  <span>Queue & Hours</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditTab("location")}
+                  className={cn(
+                    "flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-all",
+                    editTab === "location"
+                      ? "bg-background text-foreground shadow-xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+                  )}
+                >
+                  <Navigation className="h-3.5 w-3.5" />
+                  <span>GPS & Geofence</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Form & Tab Content */}
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1614,6 +2394,9 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
                     city: editForm.city.trim(),
                     address: editForm.address.trim(),
                     openHours: editForm.openHours.trim(),
+                    mode: editForm.mode,
+                    channel_type: editForm.channel_type,
+                    status: editForm.status,
                     ...(editForm.geoLat !== undefined ? { geoLat: editForm.geoLat } : {}),
                     ...(editForm.geoLng !== undefined ? { geoLng: editForm.geoLng } : {}),
                     geofenceRadiusMeters: editForm.geofenceRadiusMeters,
@@ -1627,151 +2410,381 @@ function BranchesManager({ companyId, setView, onManageDesks, companySlug: propC
                   setIsSubmittingEdit(false);
                 }
               }}
-              className="mt-4 grid gap-4"
+              className="flex-1 flex flex-col min-h-0"
             >
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Branch Name</label>
-                <Input
-                  value={editForm.name}
-                  onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
-                  className="h-10 rounded-xl"
-                  required
-                />
+              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 custom-scrollbar">
+                {/* TAB 1: GENERAL PROFILE */}
+                {editTab === "general" && (
+                  <div className="space-y-4 animate-in fade-in duration-150">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <Building2 className="h-3.5 w-3.5 text-brand" /> Branch Name <span className="text-destructive">*</span>
+                        </span>
+                        <span className="text-[10px] font-mono text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md">
+                          /{companySlug || company?.slug || "company"}/{editBranch.slug || editBranch.id}
+                        </span>
+                      </label>
+                      <Input
+                        value={editForm.name}
+                        onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                        placeholder="e.g. Ahmedabad Central Branch"
+                        className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand transition-all font-medium"
+                        required
+                        autoFocus
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 text-brand" /> City <span className="text-destructive">*</span>
+                        </label>
+                        <Input
+                          value={editForm.city}
+                          onChange={(e) => setEditForm((f) => ({ ...f, city: e.target.value }))}
+                          placeholder="e.g. Ahmedabad"
+                          className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand transition-all font-medium"
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <Compass className="h-3.5 w-3.5 text-brand" /> Timezone
+                        </label>
+                        <Input
+                          value="Asia/Kolkata (IST +5:30)"
+                          disabled
+                          className="h-10 text-xs rounded-xl bg-muted/60 text-muted-foreground cursor-not-allowed border-border/50"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 text-brand" /> Physical Street Address
+                      </label>
+                      <Input
+                        value={editForm.address}
+                        onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))}
+                        placeholder="e.g. 3rd Floor, Titanium City Center, 100 Ft Anand Nagar Road"
+                        className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand transition-all font-medium"
+                      />
+                    </div>
+
+                    {/* Operational Status Card */}
+                    <div className="rounded-2xl border border-border/70 bg-muted/20 p-4 flex items-center justify-between">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className={cn(
+                            "h-2 w-2 rounded-full",
+                            editForm.status === "active" ? "bg-emerald-500 animate-pulse" : "bg-amber-500"
+                          )} />
+                          <span className="text-xs font-bold text-foreground">
+                            {editForm.status === "active" ? "Active Branch" : "Inactive (Maintenance)"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {editForm.status === "active" 
+                            ? "Branch accepts customers, issues tokens, and operates live terminals."
+                            : "Temporarily pause customer check-ins and hide from public booking portals."}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={editForm.status === "active"}
+                        onCheckedChange={(checked) => setEditForm((f) => ({ ...f, status: checked ? "active" : "inactive" }))}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: QUEUE & HOURS */}
+                {editTab === "operations" && (
+                  <div className="space-y-5 animate-in fade-in duration-150">
+                    {/* Queue Architecture Selection */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <Layers className="h-3.5 w-3.5 text-brand" /> Queue Routing Architecture
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div
+                          onClick={() => setEditForm((f) => ({ ...f, mode: "SERVICE_BASED" }))}
+                          className={cn(
+                            "p-3.5 rounded-2xl border cursor-pointer transition-all relative flex flex-col justify-between",
+                            editForm.mode === "SERVICE_BASED"
+                              ? "bg-brand/10 border-brand shadow-xs text-foreground"
+                              : "bg-muted/20 border-border/70 hover:bg-muted/40 text-muted-foreground"
+                          )}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                                <Layers className="h-3.5 w-3.5 text-brand" /> Service-Based Routing
+                              </span>
+                              {editForm.mode === "SERVICE_BASED" && (
+                                <CheckCircle2 className="h-4 w-4 text-brand" />
+                              )}
+                            </div>
+                            <p className="text-[11px] leading-relaxed">
+                              Multi-category queues (OPD, Billing, Consultation, Inquiries) mapped to specific counter desks.
+                            </p>
+                          </div>
+                          <span className="mt-2 inline-flex items-center text-[10px] font-semibold text-brand">
+                            Recommended for Clinics & Banks
+                          </span>
+                        </div>
+
+                        <div
+                          onClick={() => setEditForm((f) => ({ ...f, mode: "NON_SERVICE_BASED" }))}
+                          className={cn(
+                            "p-3.5 rounded-2xl border cursor-pointer transition-all relative flex flex-col justify-between",
+                            editForm.mode === "NON_SERVICE_BASED"
+                              ? "bg-brand/10 border-brand shadow-xs text-foreground"
+                              : "bg-muted/20 border-border/70 hover:bg-muted/40 text-muted-foreground"
+                          )}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                                <Monitor className="h-3.5 w-3.5 text-indigo-500" /> Single Linear Queue
+                              </span>
+                              {editForm.mode === "NON_SERVICE_BASED" && (
+                                <CheckCircle2 className="h-4 w-4 text-indigo-500" />
+                              )}
+                            </div>
+                            <p className="text-[11px] leading-relaxed">
+                              One central FIFO token stream served sequentially by the next available counter desk.
+                            </p>
+                          </div>
+                          <span className="mt-2 inline-flex items-center text-[10px] font-semibold text-indigo-500">
+                            Fast Retail & Takeaway
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Channel Configuration */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <Radio className="h-3.5 w-3.5 text-brand" /> Channel Coverage
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { id: "HYBRID", label: "Hybrid (All)", desc: "Kiosks + Online Bookings" },
+                          { id: "ONSITE_ONLY", label: "Onsite Only", desc: "Physical Kiosk & QR" },
+                          { id: "ONLINE_ONLY", label: "Online Only", desc: "Appointments Only" },
+                        ].map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => setEditForm((f) => ({ ...f, channel_type: ch.id as any }))}
+                            className={cn(
+                              "p-2.5 rounded-xl border text-left transition-all",
+                              editForm.channel_type === ch.id
+                                ? "bg-brand/10 border-brand text-foreground shadow-2xs font-bold"
+                                : "bg-muted/20 border-border/60 hover:bg-muted/40 text-muted-foreground"
+                            )}
+                          >
+                            <div className="text-xs font-bold">{ch.label}</div>
+                            <div className="text-[10px] opacity-80 mt-0.5">{ch.desc}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Operating Hours & Presets */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5 text-brand" /> Operating Hours Schedule
+                        </label>
+                        <span className="text-[10px] text-muted-foreground">Quick Presets:</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          "09:00 – 18:00 (Standard)",
+                          "08:00 – 20:00 (Extended)",
+                          "10:00 – 22:00 (Retail/Mall)",
+                          "24/7 (Always Open)",
+                        ].map((preset) => {
+                          const cleanHours = preset.split(" (")[0];
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setEditForm((f) => ({ ...f, openHours: cleanHours }))}
+                              className={cn(
+                                "text-[11px] px-2.5 py-1 rounded-lg border transition-all font-medium",
+                                editForm.openHours === cleanHours
+                                  ? "bg-brand/15 border-brand/50 text-brand font-bold"
+                                  : "bg-muted/30 border-border/60 hover:bg-muted text-muted-foreground"
+                              )}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <Input
+                        value={editForm.openHours}
+                        onChange={(e) => setEditForm((f) => ({ ...f, openHours: e.target.value }))}
+                        placeholder="09:00 – 18:00"
+                        className="h-10 text-xs rounded-xl bg-muted/30 focus:bg-background border-border/70 focus:border-brand font-mono font-medium"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: GPS & GEOFENCE */}
+                {editTab === "location" && (
+                  <div className="space-y-5 animate-in fade-in duration-150">
+                    {/* Geolocation Card */}
+                    <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                            <Navigation className="h-3.5 w-3.5 text-brand" /> GPS Coordinates
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Used for customer distance calculation and geofence check-ins.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!navigator.geolocation) {
+                              toast.error("Geolocation is not supported by your browser.");
+                              return;
+                            }
+                            toast.loading("Detecting live coordinates...");
+                            navigator.geolocation.getCurrentPosition(
+                              (pos) => {
+                                toast.dismiss();
+                                const lat = Number(pos.coords.latitude.toFixed(6));
+                                const lng = Number(pos.coords.longitude.toFixed(6));
+                                setEditForm((f) => ({ ...f, geoLat: lat, geoLng: lng }));
+                                toast.success(`GPS coordinates captured: ${lat}, ${lng}`);
+                              },
+                              (err) => {
+                                toast.dismiss();
+                                toast.error(err.message || "Failed to retrieve location.");
+                              },
+                              { enableHighAccuracy: true }
+                            );
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-brand/10 hover:bg-brand/20 text-brand border border-brand/25 text-xs font-bold transition-all flex items-center gap-1.5 shrink-0"
+                        >
+                          <Navigation className="h-3 w-3" /> Detect My GPS
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Latitude</label>
+                          <Input
+                            type="number"
+                            step="any"
+                            value={editForm.geoLat ?? ""}
+                            onChange={(e) => setEditForm((f) => ({ ...f, geoLat: e.target.value ? parseFloat(e.target.value) : undefined }))}
+                            placeholder="21.170240"
+                            className="h-9 rounded-xl text-xs font-mono bg-background"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Longitude</label>
+                          <Input
+                            type="number"
+                            step="any"
+                            value={editForm.geoLng ?? ""}
+                            onChange={(e) => setEditForm((f) => ({ ...f, geoLng: e.target.value ? parseFloat(e.target.value) : undefined }))}
+                            placeholder="72.831060"
+                            className="h-9 rounded-xl text-xs font-mono bg-background"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Geofence Gate Card */}
+                    <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                            <Radio className="h-3.5 w-3.5 text-brand" /> Geofence Presence Gate
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Enforces physical presence check: only customers within range can scan QR and join queue.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={editForm.geofenceEnabled}
+                          onCheckedChange={(checked) => setEditForm((f) => ({ ...f, geofenceEnabled: checked }))}
+                        />
+                      </div>
+
+                      <div className="pt-2 border-t border-border/40 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-foreground">Allowed Distance Radius:</span>
+                          <span className="text-xs font-bold text-brand">{editForm.geofenceRadiusMeters} meters</span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[50, 100, 200, 500].map((radius) => (
+                            <button
+                              key={radius}
+                              type="button"
+                              onClick={() => setEditForm((f) => ({ ...f, geofenceRadiusMeters: radius }))}
+                              className={cn(
+                                "py-1.5 text-xs rounded-lg border font-semibold transition-all",
+                                editForm.geofenceRadiusMeters === radius
+                                  ? "bg-brand/15 border-brand/50 text-brand font-bold"
+                                  : "bg-muted/30 border-border/60 hover:bg-muted text-muted-foreground"
+                              )}
+                            >
+                              {radius}m
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">City</label>
-                <Input
-                  value={editForm.city}
-                  onChange={(e) => setEditForm((f) => ({ ...f, city: e.target.value }))}
-                  className="h-10 rounded-xl"
-                  required
-                />
-              </div>
-
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Address</label>
-                <Input
-                  value={editForm.address}
-                  onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))}
-                  className="h-10 rounded-xl"
-                />
-              </div>
-
-              {/* Location & Geofencing Section */}
-              <div className="rounded-xl border border-border/80 bg-accent/20 p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-brand" /> Branch Location & Geofence
-                  </label>
-                  <button
+              {/* Footer */}
+              <div className="flex items-center justify-between border-t border-border/50 px-6 py-4 bg-muted/20 shrink-0">
+                <span className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-brand" /> Changes instantly sync to live kiosks & displays
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <Button
                     type="button"
-                    onClick={() => {
-                      if (!navigator.geolocation) {
-                        toast.error("Geolocation is not supported by your browser.");
-                        return;
-                      }
-                      toast.loading("Detecting current location...");
-                      navigator.geolocation.getCurrentPosition(
-                        (pos) => {
-                          toast.dismiss();
-                          const lat = Number(pos.coords.latitude.toFixed(6));
-                          const lng = Number(pos.coords.longitude.toFixed(6));
-                          setEditForm((f) => ({ ...f, geoLat: lat, geoLng: lng }));
-                          toast.success(`Coordinates set to ${lat}, ${lng}`);
-                        },
-                        (err) => {
-                          toast.dismiss();
-                          if (err.message && err.message.toLowerCase().includes("secure origin")) {
-                            toast.error("Geolocation requires HTTPS. Please enter coordinates manually.");
-                          } else {
-                            toast.error(err.message || "Failed to retrieve location.");
-                          }
-                        },
-                        { enableHighAccuracy: true }
-                      );
-                    }}
-                    className="text-[11px] font-semibold text-brand hover:underline flex items-center gap-1"
+                    variant="outline"
+                    onClick={() => setEditBranch(null)}
+                    className="h-9 px-4 text-xs font-semibold rounded-xl"
                   >
-                    🎯 Use my current location
-                  </button>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="brand"
+                    disabled={isSubmittingEdit || !editForm.name.trim() || !editForm.city.trim()}
+                    className="h-9 px-5 text-xs font-bold rounded-xl shadow-md shadow-brand/20 gap-1.5"
+                  >
+                    {isSubmittingEdit ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving Changes...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Save Changes
+                      </>
+                    )}
+                  </Button>
                 </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Latitude</label>
-                    <Input
-                      type="number"
-                      step="any"
-                      value={editForm.geoLat ?? ""}
-                      onChange={(e) => setEditForm((f) => ({ ...f, geoLat: e.target.value ? parseFloat(e.target.value) : undefined }))}
-                      placeholder="21.1702"
-                      className="h-9 rounded-lg text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Longitude</label>
-                    <Input
-                      type="number"
-                      step="any"
-                      value={editForm.geoLng ?? ""}
-                      onChange={(e) => setEditForm((f) => ({ ...f, geoLng: e.target.value ? parseFloat(e.target.value) : undefined }))}
-                      placeholder="72.8311"
-                      className="h-9 rounded-lg text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-border/40 pt-2 text-xs">
-                  <div>
-                    <span className="font-semibold">Geofence Radius:</span>
-                    <p className="text-[10px] text-muted-foreground">Allowed distance in meters for QR check-ins.</p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Input
-                      type="number"
-                      min={50}
-                      max={5000}
-                      value={editForm.geofenceRadiusMeters}
-                      onChange={(e) => setEditForm((f) => ({ ...f, geofenceRadiusMeters: parseInt(e.target.value) || 200 }))}
-                      className="h-8 w-20 rounded-lg text-xs text-center font-bold"
-                    />
-                    <span className="text-[11px] font-medium text-muted-foreground">meters</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <div className="space-y-0.5">
-                    <span className="text-xs font-semibold">Enable Geofence Gate</span>
-                    <p className="text-[10px] text-muted-foreground">Enforces physical presence check for QR queue joins.</p>
-                  </div>
-                  <Switch
-                    checked={editForm.geofenceEnabled}
-                    onCheckedChange={(v) => setEditForm((f) => ({ ...f, geofenceEnabled: v }))}
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Operating Hours</label>
-                <Input
-                  value={editForm.openHours}
-                  onChange={(e) => setEditForm((f) => ({ ...f, openHours: e.target.value }))}
-                  className="h-10 rounded-xl"
-                />
-              </div>
-
-              <div className="mt-4 flex justify-end gap-3 border-t border-border/60 pt-4">
-                <Button type="button" variant="outline" onClick={() => setEditBranch(null)}>
-                  Cancel
-                </Button>
-                <Button type="submit" variant="brand" disabled={isSubmittingEdit}>
-                  {isSubmittingEdit ? "Saving..." : "Save Changes"}
-                </Button>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 4. VIEW QR CODE MODAL */}
@@ -2071,6 +3084,13 @@ export function CompanyItemizedPlanUsageView({ companyId, company }: { companyId
   
   const [activeTab, setActiveTab] = useState<string>("");
   const [isTransitioning, setIsTransitioning] = useState(false);
+  const [billingTab, setBillingTab] = useState<"plan" | "addons">("plan");
+
+  const companyPkg = state.packages.find(
+    (p) => String(p.id) === String(company?.packageId) ||
+           p.name.toLowerCase() === String(company?.packageName || company?.plan || "").toLowerCase()
+  ) || company?.packageDetails;
+  const flags = companyPkg?.feature_flags || {};
   
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [isUpgrading, setIsUpgrading] = useState(false);
@@ -2297,34 +3317,394 @@ export function CompanyItemizedPlanUsageView({ companyId, company }: { companyId
     });
   };
 
+  const companyBranchIds = state.branches
+    .filter((b) => String(b.companyId) === String(companyId))
+    .map((b) => String(b.id));
+
+  const totalUsedBranches = branchesSummary.length || companyBranchIds.length || 1;
+  const totalUsedDesks = state.desks.filter((d) => companyBranchIds.includes(String(d.branchId))).length;
+  const totalUsedServices = state.services.filter((s) => companyBranchIds.includes(String(s.branchId))).length;
+  const totalUsedKiosks = state.kiosks.filter((k) => companyBranchIds.includes(String(k.branch))).length;
+
+  const planQuotaBranches = companyPkg?.max_branches || 1;
+  const planQuotaDesks = companyPkg?.max_users || 1;
+  const planQuotaServices = companyPkg?.max_services || 1;
+  const planQuotaKiosks = companyPkg?.max_kiosks ?? 0;
+  const planQuotaDisplays = companyPkg?.max_displays ?? 0;
+  const planQuotaKot = companyPkg?.max_kot_terminals ?? 0;
+
+  const planName = companyPkg?.name || company?.packageName || company?.plan || "Standard Plan";
+  const planBadge = companyPkg?.badge || "Active Plan";
+  const planPriceMonthly = Number(companyPkg?.price_monthly || 0);
+  const planPriceYearly = Number(companyPkg?.price_yearly || 0);
+
+  const featureItems: { label: string; desc: string; included: boolean }[] = [
+    {
+      label: "Online Appointments & Booking Portal",
+      desc: "Enable online slot bookings, calendar synching, and customer pre-arrival appointments.",
+      included: flags["online_appointments"] !== false,
+    },
+    {
+      label: "Self-Service Mobile QR Queueing",
+      desc: "Allow walk-in customers to scan posters and take mobile queue tokens on their phones.",
+      included: flags["qr_code_queue"] !== false,
+    },
+    {
+      label: "Touch Kiosk Terminals",
+      desc: "Customer check-in kiosk terminals with paper ticket dispensing.",
+      included: Boolean(flags["has_kiosk"] || planQuotaKiosks > 0),
+    },
+    {
+      label: "Live TV Waiting Displays",
+      desc: "Wall-mounted big-screen monitor displays with acoustic chime callouts.",
+      included: Boolean(flags["has_live_display"] || planQuotaDisplays > 0),
+    },
+    {
+      label: "Kitchen / Order Ticket (KOT) Preparation Terminals",
+      desc: "Order preparation, fulfillment, and back-of-house dispatch screens.",
+      included: Boolean(flags["has_kot"] || planQuotaKot > 0),
+    },
+    {
+      label: "SMS & WhatsApp Notifications",
+      desc: "Automatic real-time notifications alerting customers before their turn arrives.",
+      included: Boolean(flags["sms_notifications"] || flags["whatsapp_notifications"]),
+    },
+    {
+      label: "Advanced Real-Time Analytics & SLA Reports",
+      desc: "Hourly queue heatmaps, teller throughput speed, and wait-time SLA metrics.",
+      included: Boolean(flags["advanced_analytics"]),
+    },
+    {
+      label: "White-Label & Custom Branding",
+      desc: "Custom logos, company domain colors, and personalized portal themes.",
+      included: Boolean(flags["custom_branding"]),
+    },
+  ];
+
   return (
-    <div className="flex flex-col lg:flex-row gap-6 items-start">
-      {/* 2/3 Width - Content Panel */}
-      <div className="flex-1 w-full space-y-6">
-        
-        {/* Header Panel */}
-        <div className="panel p-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Current Subscription Model
+    <div className="space-y-6">
+      {/* Top Tab Mode Switcher: My Plan vs Capacity & Add-on Manager */}
+      <div className="flex items-center gap-3 border-b border-border/80 pb-3">
+        <button
+          onClick={() => setBillingTab("plan")}
+          className={cn(
+            "flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all cursor-pointer",
+            billingTab === "plan"
+              ? "bg-[#5B50EB] text-white shadow-md shadow-[#5B50EB]/25"
+              : "bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <ShieldCheck className="h-4 w-4" /> My Plan
+        </button>
+        <button
+          onClick={() => setBillingTab("addons")}
+          className={cn(
+            "flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all cursor-pointer",
+            billingTab === "addons"
+              ? "bg-[#5B50EB] text-white shadow-md shadow-[#5B50EB]/25"
+              : "bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <Sliders className="h-4 w-4" /> Capacity &amp; Add-on Manager
+        </button>
+      </div>
+
+      {billingTab === "plan" ? (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          {/* 1. Hero Card: Current Predefined Plan */}
+          <div className="panel p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-brand/[0.07] via-background to-brand/[0.02] border border-brand/20 shadow-xl relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-96 h-96 bg-brand/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
+            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-3 max-w-2xl">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-brand text-white shadow-xs">
+                    <ShieldCheck className="h-3.5 w-3.5" /> {planBadge}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" /> Active Subscription
+                  </span>
+                </div>
+
+                <div>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground font-display">
+                    {planName}
+                  </h2>
+                  <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
+                    {companyPkg?.description || "Dynamic turnkey queue management suite tailored for multi-counter operations."}
+                  </p>
+                </div>
+
+                <div className="flex items-baseline gap-2 pt-1">
+                  <span className="text-3xl sm:text-4xl font-black text-brand font-display">
+                    ₹{planPriceMonthly.toLocaleString("en-IN")}
+                  </span>
+                  <span className="text-sm text-muted-foreground font-semibold">/ month</span>
+                  {planPriceYearly > 0 && (
+                    <span className="text-xs text-muted-foreground ml-2">
+                      (or ₹{planPriceYearly.toLocaleString("en-IN")} / year)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 shrink-0">
+                <Button
+                  variant="brand"
+                  className="rounded-2xl font-bold h-11 px-6 shadow-md shadow-brand/20 cursor-pointer"
+                  onClick={() => setIsUpgrading(true)}
+                >
+                  <Sparkles className="h-4 w-4 mr-2" /> Upgrade Subscription Plan
+                </Button>
+                <Button
+                  variant="outline"
+                  className="rounded-2xl font-bold h-11 px-6 hover:border-brand hover:text-brand cursor-pointer"
+                  onClick={() => setBillingTab("addons")}
+                >
+                  <Sliders className="h-4 w-4 mr-2" /> Purchase Add-ons &amp; Hardware
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="rounded-2xl font-semibold h-9 px-4 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                  onClick={() => setIsHistoryModalOpen(true)}
+                >
+                  <Clock className="h-3.5 w-3.5 mr-1.5" /> View Billing History ({companyPurchases.length})
+                </Button>
+              </div>
             </div>
-            <h2 className="font-display text-2xl font-bold text-foreground">
-              Itemized À-La-Carte Plan
-            </h2>
-            <p className="text-xs text-muted-foreground mt-1">
-              Custom allocations tailored for {company?.name}. Manage components and purchase instant add-ons.
-            </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => setIsHistoryModalOpen(true)}>
-              View Billing History ({companyPurchases.length})
-            </Button>
-            <Button variant="brand" onClick={() => setIsUpgrading(true)}>
-              Upgrade Subscription Plan
-            </Button>
+          {/* 2. Quotas & Allocated Capacities (6 Cards) */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-foreground">Included Plan Capacities &amp; Live Quotas</h3>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand bg-brand/10 px-2.5 py-0.5 rounded-full border border-brand/20">
+                    {companyPkg?.allocation_scope === "total_pool" ? "Shared Pool Across All Branches" : "Per Branch Quota"}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {companyPkg?.allocation_scope === "total_pool"
+                    ? `Resource quotas are pooled company-wide across all ${planQuotaBranches} branches`
+                    : `Each branch receives these counter and hardware allocations independently`
+                  }
+                </p>
+              </div>
+              <button
+                onClick={() => setBillingTab("addons")}
+                className="text-xs font-bold text-brand hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                Need more? Add capacity <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {/* Metric 1: Physical Branches */}
+              <div className="panel p-5 rounded-2xl border border-border/80 bg-surface flex items-start gap-4 hover:shadow-md transition-shadow">
+                <div className="h-10 w-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+                  <Building2 className="h-5 w-5" />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    Branches / Physical Locations
+                  </span>
+                  <div className="text-xl font-extrabold text-foreground font-display">
+                    {totalUsedBranches} <span className="text-xs font-medium text-muted-foreground">/ {planQuotaBranches} max allowed</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Operational physical branch locations supported
+                  </p>
+                </div>
+              </div>
+
+              {/* Metric 2: Operator Desks */}
+              <div className="panel p-5 rounded-2xl border border-border/80 bg-surface flex items-start gap-4 hover:shadow-md transition-shadow">
+                <div className="h-10 w-10 rounded-xl bg-brand/10 text-brand flex items-center justify-center shrink-0">
+                  <Monitor className="h-5 w-5" />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    Operator Counter Desks
+                  </span>
+                  <div className="text-xl font-extrabold text-foreground font-display">
+                    {totalUsedDesks} <span className="text-xs font-medium text-muted-foreground">/ {planQuotaDesks} {companyPkg?.allocation_scope === "total_pool" ? "pool limit" : "per branch"}</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Concurrent teller &amp; agent counter terminals
+                  </p>
+                </div>
+              </div>
+
+              {/* Metric 3: Service Categories */}
+              <div className="panel p-5 rounded-2xl border border-border/80 bg-surface flex items-start gap-4 hover:shadow-md transition-shadow">
+                <div className="h-10 w-10 rounded-xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center shrink-0">
+                  <Layers className="h-5 w-5" />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    Service Categories / Counters
+                  </span>
+                  <div className="text-xl font-extrabold text-foreground font-display">
+                    {totalUsedServices} <span className="text-xs font-medium text-muted-foreground">/ {planQuotaServices} {companyPkg?.allocation_scope === "total_pool" ? "pool limit" : "per branch"}</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Distinct queue services &amp; routing categories
+                  </p>
+                </div>
+              </div>
+
+              {/* Metric 4: Touch Kiosks */}
+              <div className="panel p-5 rounded-2xl border border-border/80 bg-surface flex items-start gap-4 hover:shadow-md transition-shadow">
+                <div className="h-10 w-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+                  <Printer className="h-5 w-5" />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    Self-Service Touch Kiosks
+                  </span>
+                  <div className="text-xl font-extrabold text-foreground font-display">
+                    {totalUsedKiosks} <span className="text-xs font-medium text-muted-foreground">/ {planQuotaKiosks} included</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Walk-in customer ticketing terminals
+                  </p>
+                </div>
+              </div>
+
+              {/* Metric 5: Live Displays */}
+              <div className="panel p-5 rounded-2xl border border-border/80 bg-surface flex items-start gap-4 hover:shadow-md transition-shadow">
+                <div className="h-10 w-10 rounded-xl bg-sky-500/10 text-sky-600 flex items-center justify-center shrink-0">
+                  <Tv className="h-5 w-5" />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    Live "Now Serving" Displays
+                  </span>
+                  <div className="text-xl font-extrabold text-foreground font-display">
+                    {planQuotaDisplays} <span className="text-xs font-medium text-muted-foreground">screens included</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Wall-mounted smart displays with audio chime
+                  </p>
+                </div>
+              </div>
+
+              {/* Metric 6: KOT Preparation Terminals */}
+              <div className="panel p-5 rounded-2xl border border-border/80 bg-surface flex items-start gap-4 hover:shadow-md transition-shadow">
+                <div className="h-10 w-10 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
+                  <Utensils className="h-5 w-5" />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    Kitchen / Order (KOT) Stations
+                  </span>
+                  <div className="text-xl font-extrabold text-foreground font-display">
+                    {planQuotaKot} <span className="text-xs font-medium text-muted-foreground">stations included</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Back-of-house order preparation &amp; dispatch
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Features Matrix: Included vs Not Included in This Plan */}
+          <div className="panel p-6 sm:p-7 rounded-3xl border border-border/80 bg-surface space-y-6">
+            <div>
+              <h3 className="text-lg font-bold text-foreground">Plan Feature Entitlements</h3>
+              <p className="text-xs text-muted-foreground">
+                Detailed comparison of capabilities included in {planName} vs higher tier packages
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Column 1: Included in this plan */}
+              <div className="space-y-3.5 bg-emerald-500/[0.03] border border-emerald-500/20 rounded-2xl p-5">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="h-4 w-4" /> Included in {planName}
+                </div>
+                <div className="space-y-3">
+                  {featureItems.filter(f => f.included).map((item, idx) => (
+                    <div key={idx} className="flex items-start gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-xs font-bold text-foreground">{item.label}</div>
+                        <div className="text-[11px] text-muted-foreground">{item.desc}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {featureItems.filter(f => f.included).length === 0 && (
+                    <p className="text-xs text-muted-foreground">No extra features enabled.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Column 2: Not Included in this plan */}
+              <div className="space-y-3.5 bg-muted/20 border border-border/60 rounded-2xl p-5">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  <XCircle className="h-4 w-4 text-muted-foreground" /> Not Included in Current Plan
+                </div>
+                <div className="space-y-3">
+                  {featureItems.filter(f => !f.included).map((item, idx) => (
+                    <div key={idx} className="flex items-start gap-2.5 opacity-60">
+                      <XCircle className="h-4 w-4 text-rose-500/80 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-xs font-semibold text-foreground line-through">{item.label}</div>
+                        <div className="text-[11px] text-muted-foreground">{item.desc}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {featureItems.filter(f => !f.included).length === 0 ? (
+                    <div className="py-4 text-center text-xs text-emerald-600 font-bold">
+                      🎉 All platform features are unlocked in this top-tier plan!
+                    </div>
+                  ) : (
+                    <div className="pt-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-full text-xs font-bold text-brand hover:bg-brand/10 rounded-xl cursor-pointer"
+                        onClick={() => setIsUpgrading(true)}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 mr-1.5" /> Upgrade Plan to Unlock All Features
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+      ) : (
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          {/* 2/3 Width - Content Panel */}
+          <div className="flex-1 w-full space-y-6">
+            
+            {/* Header Panel */}
+            <div className="panel p-6 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Capacity &amp; Add-on Allocations
+                </div>
+                <h2 className="font-display text-2xl font-bold text-foreground">
+                  Branch Allocations &amp; Add-on Store
+                </h2>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Manage individual hardware terminals, counter seats, and add-ons for {company?.name}.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button variant="outline" onClick={() => setIsHistoryModalOpen(true)}>
+                  View Billing History ({companyPurchases.length})
+                </Button>
+                <Button variant="brand" onClick={() => setIsUpgrading(true)}>
+                  Upgrade Subscription Plan
+                </Button>
+              </div>
+            </div>
 
         {/* Branch Tabs selection */}
         <div className="flex border-b border-border overflow-x-auto scrollbar-none pb-0.5 gap-2">
@@ -2831,6 +4211,8 @@ export function CompanyItemizedPlanUsageView({ companyId, company }: { companyId
           </Button>
         </div>
       </div>
+    </div>
+  )}
 
       {/* Billing Transaction History Modal popup */}
       {isHistoryModalOpen && (

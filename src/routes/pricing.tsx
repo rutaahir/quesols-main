@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Fragment, useState } from "react";
-import { Check, Minus, Sparkles } from "lucide-react";
+import { Fragment, useState, useMemo } from "react";
+import { Check, Minus, Sparkles, X } from "lucide-react";
 import { SiteNav } from "@/components/site/site-nav";
 import { SiteFooter } from "@/components/site/site-footer";
 import { Reveal } from "@/components/quesole/motion";
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { PLANS } from "@/lib/quesole/seed";
+import { useQuesole } from "@/lib/quesole/store";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/pricing")({
@@ -144,6 +145,91 @@ const FAQ = [
 
 function PricingPage() {
   const [annual, setAnnual] = useState(false);
+  const { state } = useQuesole();
+
+  const dynamicPlans = useMemo(() => {
+    if (state.packages && state.packages.length > 0) {
+      const active = state.packages.filter((p) => p.is_active);
+      if (active.length > 0) {
+        return active
+          .sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+          .map((pkg) => {
+            const isRecommended = Boolean(
+              pkg.badge?.toLowerCase().includes("popular") ||
+              pkg.name.toLowerCase().includes("standard")
+            );
+            const mPrice = Number(pkg.price_monthly || 0);
+            const yPrice = Number(pkg.price_yearly || mPrice * 10);
+            const flags = pkg.feature_flags || {};
+            const isPool = pkg.allocation_scope === "total_pool";
+            const scopeSuffix = isPool ? " (Shared Pool)" : "";
+            const branchesCount = Math.max(1, pkg.max_branches || 1);
+            const featureList: { label: string; included: boolean }[] = [
+              { label: `${branchesCount} Physical Location${branchesCount > 1 ? "s" : ""}`, included: true },
+              { label: `${pkg.max_users} Operator Counter Seats${scopeSuffix}`, included: (pkg.max_users || 0) > 0 },
+              { label: `${pkg.max_services || pkg.max_users} Service Routing Queues${scopeSuffix}`, included: (pkg.max_services || 0) > 0 },
+              {
+                label: pkg.max_kiosks > 0
+                  ? `${pkg.max_kiosks} Touch Kiosk Terminal${pkg.max_kiosks > 1 ? "s" : ""}${scopeSuffix}`
+                  : "Touch Kiosk Terminals",
+                included: Boolean(pkg.max_kiosks > 0 || flags["has_kiosk"]),
+              },
+              {
+                label: pkg.max_displays > 0
+                  ? `${pkg.max_displays} Live Waiting Display${pkg.max_displays > 1 ? "s" : ""}${scopeSuffix}`
+                  : 'Live "Now Serving" Waiting Displays',
+                included: Boolean(pkg.max_displays > 0 || flags["has_live_display"]),
+              },
+              {
+                label: pkg.max_kot_terminals > 0
+                  ? `${pkg.max_kot_terminals} KOT Kitchen / Prep Terminal${pkg.max_kot_terminals > 1 ? "s" : ""}${scopeSuffix}`
+                  : "Kitchen / Order Ticket (KOT) Stations",
+                included: Boolean(pkg.max_kot_terminals > 0 || flags["has_kot"]),
+              },
+              {
+                label: "Online Appointment Booking & OTP",
+                included: Boolean(flags["online_appointments"] ?? true),
+              },
+              {
+                label: "Instant Walk-in QR Code Queue",
+                included: Boolean(flags["qr_code_queue"] ?? true),
+              },
+              {
+                label: "SMS & WhatsApp Customer Notifications",
+                included: Boolean(flags["sms_notifications"] || flags["whatsapp_notifications"]),
+              },
+              {
+                label: "Peak-Hour Analytics & Heatmaps",
+                included: Boolean(flags["advanced_analytics"]),
+              },
+              {
+                label: "White-Label & Custom Branding",
+                included: Boolean(flags["custom_branding"]),
+              },
+            ];
+
+            const features = featureList.filter(f => f.included).map(f => f.label);
+
+            return {
+              id: String(pkg.id),
+              name: pkg.name,
+              tagline: pkg.description || "Scalable enterprise queue orchestration platform.",
+              badge: pkg.badge || (isRecommended ? "Recommended" : undefined),
+              monthly: mPrice,
+              annual: yPrice,
+              recommended: isRecommended,
+              features,
+              featureList,
+            };
+          });
+      }
+    }
+    return PLANS.map((p) => ({
+      ...p,
+      badge: p.recommended ? "Recommended" : undefined,
+      features: FULL_FEATURES[p.id] || p.features,
+    }));
+  }, [state.packages]);
 
   return (
     <div className="min-h-screen bg-background">
@@ -167,15 +253,15 @@ function PricingPage() {
               <div className="mt-8 inline-flex items-center gap-1 rounded-full border border-border bg-surface p-1">
                 {[
                   { id: false, label: "Monthly" },
-                  { id: true, label: "Annual · save ~17%" },
+                  { id: true, label: "Annual · save up to 25%" },
                 ].map((o) => (
                   <button
                     key={String(o.id)}
                     onClick={() => setAnnual(o.id)}
                     className={cn(
-                      "rounded-full px-4 py-2 text-sm font-semibold transition-colors",
+                      "rounded-full px-4 py-2 text-sm font-semibold transition-colors cursor-pointer",
                       annual === o.id
-                        ? "bg-brand text-primary-foreground"
+                        ? "bg-brand text-primary-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -189,32 +275,32 @@ function PricingPage() {
 
         {/* Plan cards */}
         <section className="bg-pearl">
-          <div className="mx-auto grid w-full max-w-[1728px] w-[98%] gap-6 px-4 pb-16 lg:grid-cols-3 lg:items-start lg:px-6 lg:pb-24">
-            {PLANS.map((p, i) => (
+          <div className={cn("mx-auto grid w-full max-w-[1728px] w-[98%] gap-6 px-4 pb-16 lg:items-start lg:px-6 lg:pb-24", dynamicPlans.length >= 4 ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
+            {dynamicPlans.map((p, i) => (
               <Reveal key={p.id} delay={i * 0.06} className={cn(p.recommended && "lg:-mt-6")}>
                 <div
                   className={cn(
-                    "relative flex h-full flex-col rounded-3xl border p-7",
+                    "relative flex h-full flex-col rounded-3xl border p-7 transition-all duration-300",
                     p.recommended
                       ? "border-primary/40 bg-surface shadow-[var(--shadow-glow,0_24px_70px_-30px_rgba(99,91,255,0.55))]"
-                      : "border-border bg-surface",
+                      : "border-border bg-surface hover:shadow-md",
                   )}
                   style={
                     p.recommended
                       ? {
-                          backgroundImage:
-                            "radial-gradient(120% 60% at 50% 0%, color-mix(in oklab, var(--violet) 10%, transparent), transparent 60%), linear-gradient(var(--surface), var(--surface))",
-                        }
+                        backgroundImage:
+                          "radial-gradient(120% 60% at 50% 0%, color-mix(in oklab, var(--violet) 10%, transparent), transparent 60%), linear-gradient(var(--surface), var(--surface))",
+                      }
                       : undefined
                   }
                 >
-                  {p.recommended ? (
-                    <span className="absolute -top-3 left-7 rounded-full bg-brand px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-primary-foreground">
-                      Recommended
+                  {(p.badge || p.recommended) ? (
+                    <span className="absolute -top-3 left-7 rounded-full bg-brand px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-primary-foreground shadow-xs animate-pulse">
+                      {p.badge || "Recommended"}
                     </span>
                   ) : null}
                   <h2 className="font-display text-xl font-bold">{p.name}</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">{p.tagline}</p>
+                  <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{p.tagline}</p>
                   <div className="mt-5 flex items-end gap-1">
                     <span className="font-display text-4xl font-bold tabular-nums">
                       ₹{(annual ? p.annual : p.monthly).toLocaleString("en-IN")}
@@ -223,23 +309,53 @@ function PricingPage() {
                       /{annual ? "year" : "month"}
                     </span>
                   </div>
-                  <ul className="mt-6 grid gap-2.5 text-sm">
-                    {FULL_FEATURES[p.id]!.map((f) => (
-                      <li key={f} className="flex gap-2">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald" />
-                        <span className="text-muted-foreground">{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-7 pt-1">
+                  <div className="mt-6 space-y-4">
+                    {/* Included Features */}
+                    <ul className="grid gap-2.5 text-sm">
+                      {((p as any).featureList
+                        ? ((p as any).featureList as any[]).filter((f) => f.included)
+                        : p.features.map((f: string) => ({ label: f, included: true }))
+                      ).map((item: any, idx: number) => (
+                        <li key={`inc-${idx}`} className="flex gap-2 items-center">
+                          <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500 font-bold" />
+                          <span className="text-xs sm:text-sm text-foreground font-medium">
+                            {item.label}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {/* Unprovided Features (NO line-through, clean subtle presentation) */}
+                    {(p as any).featureList &&
+                      ((p as any).featureList as any[]).filter((f) => !f.included).length > 0 && (
+                        <div className="pt-3 border-t border-border/50 space-y-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70">
+                            Not Included
+                          </div>
+                          <ul className="grid gap-2 text-sm">
+                            {((p as any).featureList as any[])
+                              .filter((f) => !f.included)
+                              .map((item: any, idx: number) => (
+                                <li key={`unp-${idx}`} className="flex gap-2 items-center opacity-70">
+                                  <X className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                                  <span className="text-xs sm:text-sm text-muted-foreground font-normal">
+                                    {item.label}
+                                  </span>
+                                </li>
+                              ))}
+                          </ul>
+                        </div>
+                      )}
+                  </div>
+                  <div className="mt-7 pt-1 grow flex items-end">
                     <Button
                       asChild
                       size="lg"
                       variant={p.recommended ? "brand" : "outline"}
-                      className="w-full"
+                      className="w-full cursor-pointer hover:scale-102 active:scale-98 transition-all"
                     >
-                      <Link to="/signup">
-                        {p.id === "enterprise" ? "Talk to sales" : "Start free trial"}
+                      <Link to="/signup" search={{ package: p.name, duration: annual ? "yearly" : "monthly" } as any}>
+                        Choose {p.name}
                       </Link>
                     </Button>
                   </div>

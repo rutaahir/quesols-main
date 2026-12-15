@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Bell,
   Building2,
@@ -31,15 +31,40 @@ const NAV: NavItem[] = [
   { id: "appointments", label: "Appointments", icon: Calendar },
   { id: "alerts", label: "Alert Rules", icon: Bell },
   { id: "branding", label: "Branding", icon: Sparkles },
-  { id: "billing", label: "Plan & Usage", icon: CreditCard },
+  { id: "billing", label: "My Plan", icon: CreditCard },
   { id: "reports", label: "Reports", icon: BarChart3 },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
 function CompanyAdminDashboard() {
   const { companySlug } = Route.useParams();
-  const { session } = useQuesole();
+  const { session, state } = useQuesole();
   const navigate = useNavigate();
+
+  const company = state.companies.find((c) => String(c.id) === String(session?.companyId));
+  const companyPkg = state.packages.find(
+    (p) => String(p.id) === String(company?.packageId) ||
+           p.name.toLowerCase() === String(company?.packageName || company?.plan || "").toLowerCase()
+  ) || company?.packageDetails;
+  const flags = companyPkg?.feature_flags || {};
+
+  const filteredNav = useMemo(() => {
+    return NAV.filter((item) => {
+      if (item.id === "online_booking_fields" || item.id === "appointments") {
+        return flags["online_appointments"] !== false;
+      }
+      if (item.id === "branding") {
+        return Boolean(flags["custom_branding"]);
+      }
+      if (item.id === "reports") {
+        return Boolean(flags["advanced_analytics"]);
+      }
+      if (item.id === "alerts") {
+        return Boolean(flags["sms_notifications"] || flags["whatsapp_notifications"]);
+      }
+      return true;
+    });
+  }, [flags]);
 
   const [active, setActive] = useState(() => {
     if (typeof window !== "undefined") {
@@ -101,12 +126,13 @@ function CompanyAdminDashboard() {
   }
 
   const validSubViews = ["branch_desks"];
-  const isNav = NAV.some((n) => n.id === active);
-  const current = isNav || validSubViews.includes(active) ? active : NAV[0]!.id;
-  const activeNav = isNav ? active : (active === "branch_desks" ? "branches" : NAV[0]!.id);
+  const defaultNavId = filteredNav[0]?.id || "overview";
+  const isNav = filteredNav.some((n) => n.id === active);
+  const current = isNav || validSubViews.includes(active) ? active : defaultNavId;
+  const activeNav = isNav ? active : (active === "branch_desks" ? "branches" : defaultNavId);
 
   return (
-    <ConsoleShell nav={NAV} active={activeNav} onNavigate={setActive}>
+    <ConsoleShell nav={filteredNav} active={activeNav} onNavigate={setActive}>
       <CompanyAdminView
         view={current}
         companyId={session.companyId}

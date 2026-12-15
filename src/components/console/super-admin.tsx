@@ -13,6 +13,7 @@ import { StatCard } from "@/components/console/shell";
 import { CountUp, Reveal } from "@/components/quesole/motion";
 import { cn } from "@/lib/utils";
 import { generateAndDownloadInvoicePDF } from "@/lib/quesole/invoice-pdf";
+import { PackageManager } from "./package-manager";
 
 export function SuperAdminView({ view, setView }: { view: string; setView?: (v: string) => void }) {
   const { state, actions } = useQuesole();
@@ -67,7 +68,7 @@ export function SuperAdminView({ view, setView }: { view: string; setView?: (v: 
                       {c.industry} · {c.city}
                     </div>
                   </td>
-                  <td className="px-5 py-3.5">{planOf(c.plan).name}</td>
+                  <td className="px-5 py-3.5">{planOf(c.plan, state.packages).name}</td>
                   <td className="hidden px-5 py-3.5 sm:table-cell">{c.branchIds.length}</td>
                   <td className="px-5 py-3.5">
                     {c.onboardingStatus === "pending_invoice_approval" ? (
@@ -148,7 +149,7 @@ export function SuperAdminView({ view, setView }: { view: string; setView?: (v: 
               <div>
                 <div className="font-semibold">{company?.name}</div>
                 <div className="text-sm text-muted-foreground">
-                  {planOf(u.from).name} → {planOf(u.to).name} · requested {u.requestedAt}
+                  {planOf(u.from, state.packages).name} → {planOf(u.to, state.packages).name} · requested {u.requestedAt}
                 </div>
               </div>
               {u.status === "open" ? (
@@ -201,7 +202,11 @@ export function SuperAdminView({ view, setView }: { view: string; setView?: (v: 
     );
   }
 
-  if (view === "packages" || view === "plan_builder") {
+  if (view === "packages" || view === "package_manager") {
+    return <PackageManager />;
+  }
+
+  if (view === "plan_builder" || view === "component_pricing") {
     return <PlanBuilderManager />;
   }
 

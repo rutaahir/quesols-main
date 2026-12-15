@@ -32,7 +32,11 @@ export interface Company {
   name: string;
   industry: string;
   city: string;
-  plan: PlanTier;
+  plan: string;
+  packageId?: string | null;
+  packageName?: string;
+  packageDetails?: Package | null;
+  subscriptionDetails?: any;
   status: "active" | "pending" | "suspended" | "rejected";
   createdAt: string;
   contact: string;
@@ -137,6 +141,28 @@ export interface DeskServiceMapping {
   serviceId: string;
 }
 
+export interface Package {
+  id: number | string;
+  name: string;
+  description?: string;
+  badge?: string;
+  max_branches: number;
+  max_users: number; // Operator desks
+  max_services: number; // Services based counters
+  max_kiosks: number;
+  max_displays: number;
+  max_kot_terminals: number;
+  price_monthly: number | string;
+  price_yearly: number | string;
+  discount_percentage?: number | string;
+  feature_flags?: Record<string, any>;
+  allocation_scope?: "per_branch" | "total_pool";
+  is_active: boolean;
+  display_order?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface UserServiceMapping {
   id: string;
   userId: string;
@@ -155,6 +181,7 @@ export interface Staff {
   servedToday: number;
   avgHandleMin: number;
   deskId?: string | null | undefined;
+  plainPassword?: string | null | undefined;
 }
 
 export type TicketStatus = "waiting" | "called" | "serving" | "served" | "skipped" | "hold";

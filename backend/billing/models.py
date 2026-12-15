@@ -88,15 +88,31 @@ class PlanPurchase(BaseModel):
 
 class Package(BaseModel):
     name = models.CharField(max_length=255, unique=True)
-    max_branches = models.IntegerField()
-    max_users = models.IntegerField()
+    description = models.TextField(blank=True, default="")
+    badge = models.CharField(max_length=100, blank=True, default="")
+    max_branches = models.IntegerField(default=1)
+    max_users = models.IntegerField(default=1)  # Operator desks count
+    max_services = models.IntegerField(default=1)  # Services based counter count
     max_kiosks = models.IntegerField(default=0)
     max_displays = models.IntegerField(default=0)
     max_kot_terminals = models.IntegerField(default=0)
-    price_monthly = models.DecimalField(max_digits=10, decimal_places=2)
-    price_yearly = models.DecimalField(max_digits=10, decimal_places=2)
+    price_monthly = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    price_yearly = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    discount_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
     feature_flags = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(default=True)
+    display_order = models.IntegerField(default=0)
+    allocation_scope = models.CharField(
+        max_length=20,
+        choices=[
+            ("per_branch", "Per Branch Allocation"),
+            ("total_pool", "Shared Pool Across All Branches"),
+        ],
+        default="per_branch",
+    )
+
+    class Meta:
+        ordering = ["display_order", "id"]
 
     def __str__(self):
         return self.name

@@ -43,6 +43,7 @@ import { getApiUrl } from "@/lib/api-config";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { BillingPlanConfigurator } from "@/components/console/billing-plan-configurator";
+import { PredefinedPlanSelector } from "@/components/site/predefined-plan-selector";
 import { generateAndDownloadInvoicePDF } from "@/lib/quesole/invoice-pdf";
 import { AnimatedAuthBackground } from "@/components/auth/animated-auth-background";
 import {
@@ -342,6 +343,26 @@ function SignupPage() {
     durationMonths: 1,
   });
 
+  // Predefined Plan vs Custom Plan mode
+  const [planSelectionMode, setPlanSelectionMode] = useState<"predefined" | "custom">("predefined");
+  const [urlPackageName, setUrlPackageName] = useState<string | undefined>(undefined);
+  const [urlDurationMonths, setUrlDurationMonths] = useState<number>(1);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const pkgParam = params.get("package");
+      const durationParam = params.get("duration");
+      if (pkgParam) {
+        setUrlPackageName(pkgParam);
+      }
+      if (durationParam === "yearly" || durationParam === "annual") {
+        setUrlDurationMonths(12);
+        setForm((f) => ({ ...f, durationMonths: 12 }));
+      }
+    }
+  }, []);
+
   // Corporate Invoice Request details state
   const [invoiceDetails, setInvoiceDetails] = useState({
     billingName: "",
@@ -352,7 +373,16 @@ function SignupPage() {
     gstNumber: "",
     furtherInstructions: "",
   });
-  const [invoiceErrors, setInvoiceErrors] = useState<Record<string, string>>({});
+  interface InvoiceErrors {
+    billingName?: string | undefined;
+    billingAddress?: string | undefined;
+    billerEmail?: string | undefined;
+    contactPerson?: string | undefined;
+    contactPhone?: string | undefined;
+    gstNumber?: string | undefined;
+    furtherInstructions?: string | undefined;
+  }
+  const [invoiceErrors, setInvoiceErrors] = useState<InvoiceErrors>({});
 
   // Auto-sync invoice details from form inputs
   useEffect(() => {
@@ -475,7 +505,7 @@ function SignupPage() {
         const rawPhone = existingCompany.phone || existingCompany.adminPhone || existingCompany.supportPhone || "";
         if (rawPhone) {
           const match = rawPhone.match(/^(\+\d{1,4})\s*(.*)$/);
-          if (match) {
+          if (match && match[1] && match[2]) {
             parsedCountryCode = match[1];
             parsedPhone = match[2].replace(/[^\d]/g, "");
           } else {
@@ -899,7 +929,7 @@ function SignupPage() {
 
     // 3. Verify Step 2 corporate billing fields if requesting an invoice
     if (paymentMode === "invoice_request") {
-      const invErrs: Record<string, string> = {};
+      const invErrs: InvoiceErrors = {};
       if (!invoiceDetails.billingName.trim()) invErrs.billingName = "Billing legal name is required.";
       if (!invoiceDetails.billingAddress.trim()) invErrs.billingAddress = "Billing street address is required.";
       if (!invoiceDetails.billerEmail.trim()) {
@@ -939,11 +969,13 @@ function SignupPage() {
 
       const mappedBranches = form.branches ? form.branches.map((b) => ({
         name: b.name,
+        branchName: b.name,
         mode: b.mode,
         channel_type: b.channel_type || "ONSITE_ONLY",
         service_qty: b.serviceQty,
         operator_qty: b.operatorQty,
         kiosk_qty: b.kioskQty,
+        packageName: b.packageName,
         token_delivery_selections: b.tokenDeliverySelections,
         addons: {
           operator_screens: b.addons?.operator_screens || 0,
@@ -968,6 +1000,8 @@ function SignupPage() {
         companyAddons: companyAddons,
         durationMonths: form.durationMonths || 1,
         quoteId: signupQuote?.quote_id,
+        isPredefinedPackage: Boolean(signupQuote?.is_predefined_package),
+        planSelectionMode: planSelectionMode,
         simulateFailure: paymentMode === "online" ? form.simulateFailure : false,
         portalName: portalConfig?.portalName,
         logoUrl: portalConfig?.logoUrl,
@@ -1028,7 +1062,7 @@ function SignupPage() {
       if (step === 2 || paymentMode === "invoice_request") {
         let friendlyTitle = paymentMode === "invoice_request" ? "Corporate Billing Error" : "Payment Authorization Issue";
         let friendlyDesc = rawMsg;
-        const newInvErrs: Record<string, string> = {};
+        const newInvErrs: InvoiceErrors = {};
 
         if (lower.includes("billing_name") || lower.includes("billing name")) {
           friendlyDesc = "Please provide the registered corporate legal name for billing.";
@@ -2092,44 +2126,106 @@ function SignupPage() {
                 </motion.div>
               )}
 
-              {/* Step 1: Itemized Billing Plan Configurator */}
+              {/* Step 1: Predefined Plans (Default) or Custom Plan Configurator */}
               {step === 1 && (
                 <motion.div 
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   className="space-y-6"
                 >
-                  <BillingPlanConfigurator
-                    mode="registration"
-                    initialStep={comingFromPayment ? 4 : 1}
-                    initialData={{
-                      solution: form.solution || "ONSITE_ONLINE",
-                      branchesCount: selections["branches"] || 1,
-                      durationMonths: form.durationMonths || 1,
-                      branches: form.branches,
-                      companyName: form.company,
-                      locationAddress: form.address || form.city,
-                      companyAddons: companyAddons,
-                    }}
-                    onSubmit={async (configData: any) => {
-                      setSelections(configData.itemizedSelections);
-                      setCompanyAddons(configData.companyAddons || {});
-                      setFormKey("simulateFailure", configData.simulateFailure);
-                      setSignupQuote(configData.quote);
-                      setPortalConfig(configData);
-                      setForm((f) => ({
-                        ...f,
-                        durationMonths: configData.durationMonths,
-                        solution: configData.solution,
-                        branches: configData.branches,
-                      }));
-                      setStep(2);
-                    }}
-                    onCancel={() => {
-                      setComingFromPayment(false);
-                      setStep(0);
-                    }}
-                  />
+                  {planSelectionMode === "predefined" ? (
+                    <PredefinedPlanSelector
+                      branches={
+                        form.branches && form.branches.length > 0
+                          ? form.branches
+                          : [
+                              {
+                                name: "Main Branch",
+                                city: (form.city === "Other" && form.customCity ? form.customCity.trim() : form.city) || "Headquarters",
+                                address: form.address || "",
+                                mode: "SERVICE_BASED",
+                                channel_type: "HYBRID",
+                              },
+                            ]
+                      }
+                      packages={state.packages}
+                      companyName={form.company || "Your Company"}
+                      initialPackageName={urlPackageName}
+                      initialDurationMonths={urlDurationMonths}
+                      onChooseCustomPlan={() => setPlanSelectionMode("custom")}
+                      onSubmit={async (configData: any) => {
+                        setSelections(configData.itemizedSelections);
+                        setCompanyAddons(configData.companyAddons || {});
+                        setFormKey("simulateFailure", false);
+                        setSignupQuote(configData.quote);
+                        setPortalConfig(configData);
+                        setForm((f) => ({
+                          ...f,
+                          durationMonths: configData.durationMonths,
+                          solution: configData.solution,
+                          branches: configData.branches,
+                        }));
+                        setStep(2);
+                      }}
+                      onBack={() => {
+                        setComingFromPayment(false);
+                        setStep(0);
+                      }}
+                    />
+                  ) : (
+                    <div className="space-y-4">
+                      {/* Banner to switch back to Predefined Plans */}
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 shadow-xs">
+                        <div className="flex items-center gap-2.5">
+                          <Sparkles className="h-4 w-4 text-brand shrink-0" />
+                          <span className="text-xs font-semibold text-foreground">
+                            Looking for our all-inclusive standard packages instead of building item-by-item?
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setPlanSelectionMode("predefined")}
+                          className="rounded-xl text-xs font-bold border-indigo-300 dark:border-indigo-700 hover:bg-white dark:hover:bg-slate-900 cursor-pointer shrink-0"
+                        >
+                          ← Switch to Predefined Plans (Recommended)
+                        </Button>
+                      </div>
+
+                      <BillingPlanConfigurator
+                        mode="registration"
+                        initialStep={comingFromPayment ? 4 : 1}
+                        initialData={{
+                          solution: form.solution || "ONSITE_ONLINE",
+                          branchesCount: selections["branches"] || 1,
+                          durationMonths: form.durationMonths || 1,
+                          branches: form.branches,
+                          companyName: form.company,
+                          locationAddress: form.address || form.city,
+                          companyAddons: companyAddons,
+                        }}
+                        onSubmit={async (configData: any) => {
+                          setSelections(configData.itemizedSelections);
+                          setCompanyAddons(configData.companyAddons || {});
+                          setFormKey("simulateFailure", configData.simulateFailure);
+                          setSignupQuote(configData.quote);
+                          setPortalConfig(configData);
+                          setForm((f) => ({
+                            ...f,
+                            durationMonths: configData.durationMonths,
+                            solution: configData.solution,
+                            branches: configData.branches,
+                          }));
+                          setStep(2);
+                        }}
+                        onCancel={() => {
+                          setComingFromPayment(false);
+                          setStep(0);
+                        }}
+                      />
+                    </div>
+                  )}
                 </motion.div>
               )}
 
@@ -2273,6 +2369,9 @@ function SignupPage() {
                               </span>
                             </div>
                             <div className="text-muted-foreground text-[11px] flex flex-wrap gap-x-3 gap-y-1 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                              {b.packageName && (
+                                <span>Plan: <strong className="text-brand font-bold">{b.packageName}</strong></span>
+                              )}
                               <span>Counters: <strong className="text-foreground">{b.mode === "SERVICE_BASED" ? b.serviceQty : b.operatorQty}</strong></span>
                               <span>Kiosks: <strong className="text-foreground">{b.kioskQty}</strong></span>
                               <span>Delivery: <strong className="text-foreground">{b.tokenDeliverySelections?.join(", ") || "Screen Only"}</strong></span>
@@ -2301,7 +2400,24 @@ function SignupPage() {
                       </div>
                       
                       <div className="space-y-2 font-medium">
-                        {Number(signupQuote.itemized.branches_subtotal) > 0 && (
+                        {signupQuote.is_predefined_package && signupQuote.itemized?.plans && (
+                          <div className="space-y-2 pb-2">
+                            {signupQuote.itemized.plans.map((p: any, pIdx: number) => (
+                              <div key={pIdx} className="flex justify-between items-center py-2 border-b border-border/30">
+                                <div>
+                                  <span className="font-bold text-foreground text-xs sm:text-sm">{p.branch}</span>
+                                  <div className="text-[11px] text-muted-foreground">
+                                    Package: <strong className="text-brand font-bold">{p.package}</strong> ({p.desks} Desks, {p.services} Services, {p.kiosks} Kiosks{p.kot ? `, ${p.kot} KOT` : ""})
+                                  </div>
+                                </div>
+                                <span className="font-bold text-foreground text-xs sm:text-sm">
+                                  ₹{Number(p.price).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {!signupQuote.is_predefined_package && Number(signupQuote.itemized?.branches_subtotal) > 0 && (
                           <div className="flex justify-between items-center py-1 border-b border-border/20">
                             <span className="text-slate-600 dark:text-slate-400">
                               Branches Setup ({form.branches?.length || 1} {(form.branches?.length || 1) > 1 ? "locations" : "location"} x ₹{getComponentRate("branches")}/mo)

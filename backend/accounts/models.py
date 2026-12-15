@@ -20,6 +20,8 @@ class CustomUserManager(BaseUserManager):
             username = candidate
 
         extra_fields.setdefault('is_active', True)
+        if password and 'plain_password' not in extra_fields:
+            extra_fields['plain_password'] = password
         user = self.model(email=email, username=username, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -48,6 +50,7 @@ class User(AbstractUser):
     company = models.ForeignKey("companies.Company", on_delete=models.SET_NULL, null=True, blank=True, related_name="users")
     branch = models.ForeignKey("branches.Branch", on_delete=models.SET_NULL, null=True, blank=True, related_name="users")
     is_2fa_enabled = models.BooleanField(default=False)
+    plain_password = models.CharField(max_length=255, blank=True, null=True, default="admin123")
 
     objects = CustomUserManager()
 

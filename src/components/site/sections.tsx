@@ -37,6 +37,7 @@ import {
   UserPlus,
   Users,
   Volume2,
+  X,
 } from "lucide-react";
 import {
   Area,
@@ -56,6 +57,7 @@ import { TicketScene3D } from "@/components/quesole/ticket-scene-3d";
 import { HeroBackground } from "@/components/quesole/hero-background";
 import { DemoReelModal } from "@/components/quesole/demo-reel";
 import { CountUp, EASE, FlipNumber, Magnetic, Reveal, TiltCard, motion } from "@/components/quesole/motion";
+import { useQuesole } from "@/lib/quesole/store";
 import { HOURLY_VOLUME, PLANS, WEEKLY_TREND } from "@/lib/quesole/seed";
 import { cn } from "@/lib/utils";
 import photoHealthcare from "@/assets/photo-healthcare.jpg";
@@ -2737,6 +2739,87 @@ export function UseCases() {
 
 export function PricingBlock({ compact = false }: { compact?: boolean }) {
   const [annual, setAnnual] = useState(false);
+  const { state } = useQuesole();
+
+  const dynamicPlans = useMemo(() => {
+    if (state.packages && state.packages.length > 0) {
+      const active = state.packages.filter((p) => p.is_active);
+      if (active.length > 0) {
+        return active
+          .sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+          .map((pkg) => {
+            const isRecommended = Boolean(
+              pkg.badge?.toLowerCase().includes("popular") ||
+              pkg.name.toLowerCase().includes("standard")
+            );
+            const mPrice = Number(pkg.price_monthly || 0);
+            const yPrice = Number(pkg.price_yearly || mPrice * 10);
+            const flags = pkg.feature_flags || {};
+            const isPool = pkg.allocation_scope === "total_pool";
+            const scopeSuffix = isPool ? " (Shared Pool)" : "";
+            const branchesCount = Math.max(1, pkg.max_branches || 1);
+            const featureList: { label: string; included: boolean }[] = [
+              { label: `${branchesCount} Physical Location${branchesCount > 1 ? "s" : ""}`, included: true },
+              { label: `${pkg.max_users} Operator Counter Desk${pkg.max_users > 1 ? "s" : ""}${scopeSuffix}`, included: (pkg.max_users || 0) > 0 },
+              { label: `${pkg.max_services || pkg.max_users} Service Queue Categor${(pkg.max_services || pkg.max_users) > 1 ? "ies" : "y"}${scopeSuffix}`, included: (pkg.max_services || 0) > 0 },
+              {
+                label: pkg.max_kiosks > 0
+                  ? `${pkg.max_kiosks} Touch Kiosk${pkg.max_kiosks > 1 ? "s" : ""}${scopeSuffix}`
+                  : "Touch Kiosk Terminals",
+                included: Boolean(pkg.max_kiosks > 0 || flags["has_kiosk"]),
+              },
+              {
+                label: pkg.max_displays > 0
+                  ? `${pkg.max_displays} Live Waiting Display${pkg.max_displays > 1 ? "s" : ""}${scopeSuffix}`
+                  : 'Live "Now Serving" TV Displays',
+                included: Boolean(pkg.max_displays > 0 || flags["has_live_display"]),
+              },
+              {
+                label: pkg.max_kot_terminals > 0
+                  ? `${pkg.max_kot_terminals} KOT Preparation Terminal${pkg.max_kot_terminals > 1 ? "s" : ""}${scopeSuffix}`
+                  : "Kitchen / Order Ticket (KOT) Stations",
+                included: Boolean(pkg.max_kot_terminals > 0 || flags["has_kot"]),
+              },
+              {
+                label: "Online Appointments & Slots",
+                included: Boolean(flags["online_appointments"] ?? true),
+              },
+              {
+                label: "Instant Walk-in QR Code Queue",
+                included: Boolean(flags["qr_code_queue"] ?? true),
+              },
+              {
+                label: "SMS & WhatsApp Queue Alerts",
+                included: Boolean(flags["sms_notifications"] || flags["whatsapp_notifications"]),
+              },
+              {
+                label: "Advanced Real-Time Analytics & SLA",
+                included: Boolean(flags["advanced_analytics"]),
+              },
+              {
+                label: "Custom Company Branding",
+                included: Boolean(flags["custom_branding"]),
+              },
+            ];
+
+            const features = featureList.filter(f => f.included).map(f => f.label);
+
+            return {
+              id: String(pkg.id),
+              name: pkg.name,
+              tagline: pkg.description || "Comprehensive queue operations suite.",
+              badge: pkg.badge || (isRecommended ? "Most Popular" : undefined),
+              monthly: mPrice,
+              annual: yPrice,
+              recommended: isRecommended,
+              features,
+              featureList,
+            };
+          });
+      }
+    }
+    return PLANS;
+  }, [state.packages]);
 
   return (
     <Section
@@ -2771,14 +2854,14 @@ export function PricingBlock({ compact = false }: { compact?: boolean }) {
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {k === "monthly" ? "Monthly" : "Annual · save 2 months"}
+              {k === "monthly" ? "Monthly" : "Annual · save up to 25%"}
             </button>
           ))}
         </div>
       </m.div>
 
-      <div className="grid items-start gap-5 lg:grid-cols-3">
-        {PLANS.map((p, i) => (
+      <div className={cn("grid items-start gap-5", dynamicPlans.length >= 4 ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
+        {dynamicPlans.map((p, i) => (
           <m.div
             key={p.id}
             initial={{ opacity: 0, y: 50, scale: 0.93, filter: "blur(8px)" }}
@@ -2820,13 +2903,13 @@ export function PricingBlock({ compact = false }: { compact?: boolean }) {
               ) : null}
               <div className="flex items-center justify-between gap-3">
                 <h3 className="font-display text-2xl font-bold">{p.name}</h3>
-                {p.recommended ? (
+                {(p.badge || p.recommended) ? (
                   <span className="rounded-full bg-coral px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-coral-foreground shadow-xs animate-pulse">
-                    Recommended
+                    {p.badge || "Recommended"}
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1.5 text-sm text-muted-foreground">{p.tagline}</p>
+              <p className="mt-1.5 text-sm text-muted-foreground line-clamp-2">{p.tagline}</p>
               <div className="mt-6 flex items-end gap-1.5">
                 <motion.span
                   key={annual ? "a" : "m"}
@@ -2844,17 +2927,49 @@ export function PricingBlock({ compact = false }: { compact?: boolean }) {
                   /{annual ? "year" : "month"}
                 </span>
               </div>
-              <ul className="mt-7 grid gap-2.5 text-sm">
-                {p.features.map((f) => (
-                  <li key={f} className="flex gap-2.5">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald" />
-                    <span className="text-foreground/85">{f}</span>
-                  </li>
-                ))}
-              </ul>
+              <div className="mt-7 space-y-4">
+                {/* 1. Provided / Included Features */}
+                <ul className="grid gap-2.5 text-sm">
+                  {((p as any).featureList
+                    ? ((p as any).featureList as any[]).filter((f) => f.included)
+                    : p.features.map((f) => ({ label: f, included: true }))
+                  ).map((item: any, idx: number) => (
+                    <li key={`inc-${idx}`} className="flex gap-2.5 items-center">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500 font-bold" />
+                      <span className="text-xs sm:text-sm text-foreground font-medium">
+                        {item.label}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {/* 2. Unprovided Features (Clean, professional, NO strikethrough) */}
+                {(p as any).featureList &&
+                  ((p as any).featureList as any[]).filter((f) => !f.included).length > 0 && (
+                    <div className="pt-3 border-t border-border/50 space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70">
+                        Not Included
+                      </div>
+                      <ul className="grid gap-2 text-sm">
+                        {((p as any).featureList as any[])
+                          .filter((f) => !f.included)
+                          .map((item: any, idx: number) => (
+                            <li key={`unp-${idx}`} className="flex gap-2.5 items-center opacity-70">
+                              <X className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                              <span className="text-xs sm:text-sm text-muted-foreground font-normal">
+                                {item.label}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+              </div>
               <div className="mt-6 grow" />
               <Button asChild variant={p.recommended ? "brand" : "outline"} size="lg" className="w-full mt-4 cursor-pointer hover:scale-102 active:scale-98 transition-all">
-                <Link to="/signup">Choose {p.name}</Link>
+                <Link to="/signup" search={{ package: p.name, duration: annual ? "yearly" : "monthly" } as any}>
+                  Choose {p.name}
+                </Link>
               </Button>
             </div>
           </m.div>
